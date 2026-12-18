@@ -7,8 +7,11 @@ workspace=/workspace
 storage=/knowledge
 
 fail() { printf 'knowledge: %s\n' "$*" >&2; exit 1; }
-[[ $# -ge 1 && $# -le 2 && $1 =~ ^(init|status|prepare|generate|publish)$ ]] ||
-  fail 'usage: knowledge {init|status|prepare|generate|publish} [project]'
+case ${1:-} in
+  search|context) [[ $# -ge 3 ]] || fail 'usage: knowledge {search|context} PROJECT "query" [--limit N] [--chars N]' ;;
+  init|status|prepare|generate|publish) [[ $# -le 2 ]] || fail 'expected at most one project' ;;
+  *) fail 'usage: knowledge {init|status|prepare|generate|publish|search|context} ...' ;;
+esac
 project=${2:-.}
 if [[ $project == . ]]; then
   repo=$workspace
@@ -64,6 +67,22 @@ check_source() {
     git -C "$repo" diff --quiet --no-ext-diff --no-textconv -- ||
     fail 'tracked changes detected; generation needs a clean tracked tree'
 }
+
+if [[ $1 == search || $1 == context ]]; then
+  [[ -d $dest ]] || fail 'no notes initialized for this project'
+  status >/dev/null
+  snapshot=
+  if [[ -e $generated || -L $generated ]]; then
+    check_snapshot
+    GIT_NO_LAZY_FETCH=1 git -C "$repo" cat-file -e "$snapshot^{commit}" 2>/dev/null ||
+      fail 'unknown documentation commit; verify checkout identity and history'
+  fi
+  dirty=clean
+  git -C "$repo" diff --cached --quiet --no-ext-diff --no-textconv "$head" -- &&
+    git -C "$repo" diff --quiet --no-ext-diff --no-textconv -- || dirty=dirty
+  command -v python3 >/dev/null || fail 'rebuild the Project image with AGENT_KNOWLEDGE=true'
+  exec python3 -I -B /opt/isolated-agent/knowledge-search.py "$dest" "$head" "$snapshot" "$dirty" "$1" "${@:3}"
+fi
 
 if [[ $1 == prepare || $1 == generate || $1 == publish ]]; then
   [[ ! -L $repo/.serena && ! -L $repo/.serena/memories ]] || fail 'unsafe Serena project directory'

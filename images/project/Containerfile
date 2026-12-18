@@ -5,6 +5,7 @@ FROM ${DEPENDENCIES_IMAGE}
 # in /etc/codex/config.toml. Project-specific configuration belongs in
 # /workspace/.codex/config.toml and overrides these defaults for trusted projects.
 ARG PROJECT_APT_PACKAGES=""
+ARG AGENT_KNOWLEDGE=false
 ARG CODEX_AGENTS_FILE=templates/AGENTS.global.md
 ARG CODEX_MODEL=""
 ARG CODEX_MODEL_REASONING_EFFORT=high
@@ -22,7 +23,10 @@ ARG CODEX_PROJECT_DOC_MAX_BYTES=65536
 ARG CODEX_SHELL_IGNORE_DEFAULT_EXCLUDES=false
 ARG CODEX_FEATURE_MEMORIES=true
 
-RUN if [ -n "${PROJECT_APT_PACKAGES}" ]; then \
+RUN if [ "$AGENT_KNOWLEDGE" = true ] && ! command -v python3 >/dev/null; then \
+      PROJECT_APT_PACKAGES="python3 $PROJECT_APT_PACKAGES"; \
+    fi; \
+    if [ -n "${PROJECT_APT_PACKAGES}" ]; then \
       apt-get update \
       && apt-get install -y --no-install-recommends ${PROJECT_APT_PACKAGES} \
       && rm -rf /var/lib/apt/lists/*; \
@@ -47,6 +51,7 @@ COPY .generated/opencode-mcp.json /etc/opencode/opencode.json
 COPY scripts/serena-session.py /opt/isolated-agent/serena-session.py
 COPY --chmod=0755 scripts/workspace-project.sh /usr/local/bin/workspace-project
 COPY skills/knowledge-init/ /etc/codex/skills/knowledge-init/
+COPY scripts/knowledge-search.py /opt/isolated-agent/knowledge-search.py
 COPY scripts/knowledge-publish.jq /opt/isolated-agent/knowledge-publish.jq
 COPY --chmod=0755 scripts/knowledge.sh /usr/local/bin/knowledge
 COPY scripts/opencode.sh /usr/local/bin/isolated-agent-opencode

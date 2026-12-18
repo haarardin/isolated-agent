@@ -27,6 +27,8 @@ class KnowledgeTests(unittest.TestCase):
         script = (ROOT / "scripts/knowledge.sh").read_text()
         script = script.replace("/opt/isolated-agent/knowledge-publish.jq",
                                 str(ROOT / "scripts/knowledge-publish.jq"))
+        script = script.replace("/opt/isolated-agent/knowledge-search.py",
+                                str(ROOT / "scripts/knowledge-search.py"))
         self.command.write_text(script.replace("workspace=/workspace", f'workspace="{self.workspace}"')
                                 .replace("storage=/knowledge", f'storage="{self.storage}"'))
 
@@ -193,6 +195,98 @@ bash '{self.command}' publish api < '{fixture}'
 """)
             self.cli("generate", "api")
             self.assertIn("EXISTING", self.cli("generate", "api"))
+
+    def publish_search_fixture(self):
+        git = self.repo("api")
+        payload = self.payload()
+        payload["topics"][0]["tags"] = ["watchdog", "обзор"]
+        payload["topics"][1].update(
+            tags=["watchdog", "контроль", "таймаут", "отчёт"],
+            symbols=["Watchdog", "HandleFeedTimeout"],
+            body="General.\n\n" + "large " * 300 + "таймаут: закрыть разрешение на торговлю.")
+        payload["topics"][2]["tags"] = ["тесты", "watchdog"]
+        self.cli("publish", "api", data=json.dumps(payload, ensure_ascii=False))
+        return git
+
+    def test_search_rank_bilingual_symbols_and_paths(self):
+        self.publish_search_fixture()
+        for query in ("Watchdog", "handle feed timeout", "cmd/api/main.go",
+                      "КОНТРОЛЬ таймаут", "ОТЧЕТ", "HandleFeedTimeout"):
+            result = self.cli("search", "api", query, "--limit", "1")
+            self.assertTrue(result.startswith("generated/features/startup.md"), (query, result))
+            self.assertNotIn("General.", result)
+        result = self.cli("search", "api", "Watchdog")
+        self.assertLess(result.index("architecture/overview"), result.index("testing/strategy"))
+        self.assertIn("No indexed matches", self.cli("search", "api", "other[.*]"))
+        self.assertIn("No indexed matches", self.cli("search", "api", "торговлю"))
+        for args in (("",), ("*",), ("x", "--chars", "12"), ("x", "--limit", "11"),
+                     ("x", "--limit", "0"), ("x", "--chars", "12001")):
+            self.cli("context", "api", *args, ok=False)
+
+    def test_query_survives_make_and_compose_dispatch(self):
+        podman = self.root / "podman"
+        compose = self.root / "podman-compose"
+        podman.write_text("#!/bin/sh\nexit 0\n")
+        compose.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        for script in (podman, compose):
+            script.chmod(0o700)
+        env = dict(os.environ, PATH=str(self.root) + ":" + os.environ["PATH"])
+        query = "Контроль $test; watch dog"
+        output = subprocess.check_output(
+            ["make", "--no-print-directory", "knowledge-context", "AGENT_KNOWLEDGE=true",
+             "PROJECT=api", "QUERY=" + query, "LIMIT=2", "CHARS=333"], cwd=ROOT, env=env, text=True)
+        self.assertEqual(output.splitlines()[-8:],
+                         ["knowledge", "context", "api", query, "--limit", "2", "--chars", "333"])
+
+    def test_context_is_bounded_and_reads_only_hits(self):
+        git = self.publish_search_fixture()
+        folder = self.storage / "api/generated"
+        # The unselected page is not valid UTF-8. Opening it would fail.
+        (folder / "testing/strategy.md").write_bytes(bytes([255]))
+        self.assertIn("features/startup.md", self.cli("context", "api", "watchdog таймаут"))
+        self.assertIn("testing/strategy.md", self.cli("search", "api", "watchdog таймаут"))
+        self.cli("context", "api", "тесты", ok=False)
+        result = self.cli("context", "api", "таймаут", "--chars", "256")
+        self.assertLessEqual(len(result), 256)
+        self.assertIn("закрыть разрешение", result)
+        self.assertNotIn("General.", result)
+        self.assertLessEqual(len(self.cli("search", "api", "watchdog", "--chars", "256")), 256)
+        git("commit", "--allow-empty", "-m", "changed")
+        (self.workspace / "api/go.mod").write_text("dirty")
+        self.assertIn("features/startup.md", self.cli("context", "api", "watchdog таймаут"))
+        self.assertIn("testing/strategy.md", self.cli("search", "api", "watchdog таймаут"))
+        self.cli("context", "api", "тесты", ok=False)
+        result = self.cli("context", "api", "таймаут", "--chars", "256")
+        self.assertIn("OUTDATED", result)
+        self.assertIn("Tracked changes", result)
+        self.assertLessEqual(len(result), 256)
+
+    def test_manual_index_and_project_boundaries(self):
+        self.repo("api")
+        self.repo("web")
+        self.cli("init", "api")
+        self.cli("init", "web")
+        root = self.storage / "api"
+        (root / "INDEX.md").write_text(
+            "- [Login](features/login.md) — вход, авторизация\n"
+            "- [Escape](../web/INDEX.md) — danger\n")
+        note = root / "features/login.md"
+        note.write_text("Проект API")
+        self.assertIn("Проект API", self.cli("context", "api", "Вход"))
+        self.assertIn("No indexed matches", self.cli("context", "web", "Вход"))
+        self.assertIn("No indexed matches", self.cli("context", "api", "danger"))
+        note.unlink()
+        note.symlink_to(self.storage / "web/INDEX.md")
+        self.cli("context", "api", "Вход", ok=False)
+        self.cli("context", "../api", "Вход", ok=False)
+
+    def test_unknown_snapshot_does_not_return_other_repository_notes(self):
+        self.publish_search_fixture()
+        path = self.storage / "api/generated/manifest.json"
+        data = json.loads(path.read_text())
+        data["commit"] = "0" * 40
+        path.write_text(json.dumps(data))
+        self.cli("search", "api", "watchdog", ok=False)
 
     def test_overlay(self):
         with mock.patch.object(deps, "ROOT", self.root), mock.patch.dict(os.environ, {

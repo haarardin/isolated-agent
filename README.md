@@ -484,6 +484,52 @@ separately. A changed HEAD reports `outdated`. Status ignores uncommitted
 edits. Generation rejects tracked changes and only accepts committed source
 references. Incremental refresh is a later step.
 
+### Look up context for one task
+
+Set `AGENT_KNOWLEDGE=true` before `make build-project`, then recreate the
+agent. The Project build installs Python 3 for lookup if missing. The
+search runs locally with the standard library and needs no model or network.
+
+```bash
+make knowledge-search PROJECT=api QUERY="watchdog timeout"
+make knowledge-context PROJECT=api QUERY="HandleFeedTimeout" LIMIT=2 CHARS=2400
+```
+
+Inside the agent (including commands requested via Remote Control):
+
+```bash
+knowledge search api "таймаут watchdog"
+knowledge context api "HandleFeedTimeout" --limit 2 --chars 2400
+knowledge context . "startup"   # single checkout at /workspace
+```
+
+Search returns ranked paths, titles and brief source or symbol hints.
+It uses the generated manifest and Markdown bullets in the project's
+handwritten INDEX.md. Add manual pages with a direct link like this:
+
+```markdown
+- [Feed timeout](features/feed-timeout.md) — watchdog, таймаут
+```
+
+Use a lowercase slug under architecture, features, testing, integrations,
+decisions or troubleshooting. Keep manual pages and INDEX.md under 256 KiB.
+Only link trusted, non-secret notes. Never store credentials here.
+
+Ranking favors coverage of distinct query terms, exact matches and symbols,
+followed by titles, slugs, tags and source paths. Queries are literal keywords
+with Unicode case folding and camel-case splitting. Body text is not indexed.
+Context reads only the top pages tied for best term coverage and extracts
+relevant paragraphs. The default is three results and 3,200 Unicode characters
+total, including warnings. Limits are 1–10 results and 256–12,000 characters.
+These are character budgets, not token counts.
+
+A different HEAD or tracked edits trigger warnings. A generated snapshot
+whose commit is missing from this checkout blocks lookup. Check the
+checkout identity or shallow history before using its notes. Search never
+refreshes documentation or changes projects. Verify retrieved facts with
+Serena and current tests. Custom AGENTS templates should include the
+lookup instructions from templates/AGENTS.global.md.
+
 ## Start Codex Remote Control from Android
 
 For a complete step-by-step setup, **start here**:

@@ -122,6 +122,8 @@ help:
 	  'make lsp-doctor PROJECT=name        Probe one checkout' \
 	  'make knowledge-init [PROJECT=name]    Create project notes from Git HEAD' \
 	  'make knowledge-generate [PROJECT=name]  Run Codex to document one checkout' \
+	  'make knowledge-search PROJECT=api QUERY=term   Rank project notes' \
+	  'make knowledge-context PROJECT=api QUERY=term  Show matching excerpts' \
 	  'make knowledge-status [PROJECT=name]  Compare notes with Git HEAD' \
 	  'make memory-info   Show project-scoped persistent volumes (no secrets)' \
 	  'make network-ensure Create or reuse the internal project network' \
@@ -153,6 +155,16 @@ help:
 .PHONY: projects knowledge-init knowledge-generate knowledge-status
 projects:
 	@$(COMPOSE) exec -T agent workspace-project list
+
+.PHONY: knowledge-search knowledge-context
+ifneq (,$(filter knowledge-search knowledge-context,$(MAKECMDGOALS)))
+# Pass the literal query as one argument, including dollar signs.
+override export QUERY := $(value QUERY)
+endif
+knowledge-search knowledge-context:
+	@test "$$AGENT_KNOWLEDGE" = true || { echo "Enable AGENT_KNOWLEDGE and rebuild the Project image"; exit 1; }
+	@bash scripts/check-agent-state.sh
+	@$(COMPOSE) exec -T agent knowledge $(@:knowledge-%=%) "$${PROJECT:-.}" "$$QUERY" --limit "$${LIMIT:-3}" --chars "$${CHARS:-3200}"
 
 knowledge-init knowledge-generate knowledge-status:
 	@test "$$AGENT_KNOWLEDGE" = true || { echo "Set AGENT_KNOWLEDGE=true and recreate the agent"; exit 1; }
@@ -284,6 +296,7 @@ build-project: deps-build
 	$(PODMAN) build \
 		-f images/project/Containerfile \
 		--build-arg DEPENDENCIES_IMAGE="$(DEPENDENCIES_IMAGE)" \
+		--build-arg AGENT_KNOWLEDGE="$(AGENT_KNOWLEDGE)" \
 		--build-arg PROJECT_APT_PACKAGES="$(PROJECT_APT_PACKAGES)" \
 		--build-arg CODEX_AGENTS_FILE="$(CODEX_AGENTS_FILE)" \
 		--build-arg CODEX_MODEL="$(CODEX_MODEL)" \
