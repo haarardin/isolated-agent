@@ -46,24 +46,22 @@ check_snapshot() {
   [[ -d $generated && ! -L $generated && -f $generated/INDEX.md && ! -L $generated/INDEX.md &&
      -f $generated/manifest.json && ! -L $generated/manifest.json ]] ||
     fail 'incomplete generated snapshot'
-  local id
-  snapshot=$(jq -ser --arg project "$project" '
-    select(length == 1) | .[0] |
-    select(.schema_version == 1 and .project == $project and (.topics | type == "array" and length >= 3))
-    | select((.topics | length) <= 32 and
-             all(.topics[]; .id | type == "string" and test("^(architecture|features|testing|integrations|decisions|troubleshooting)/[a-z0-9][a-z0-9-]*\\z")))
-    | .commit | strings | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
-  ' "$generated/manifest.json") || fail 'invalid generated manifest'
+  local id checked
+  checked=$(jq -ser --arg project "$project" --arg head "$head" --arg mode manifest \
+    -f /opt/isolated-agent/knowledge-publish.jq "$generated/manifest.json") ||
+    fail 'invalid generated manifest'
+  snapshot=${checked%%$'\n'*}
   while IFS= read -r id; do
     [[ ! -L $generated/${id%/*} && ! -L $generated/$id.md &&
        -f $generated/$id.md && -s $generated/$id.md ]] || fail 'missing or unsafe generated topic'
-  done < <(jq -r '.topics[].id' "$generated/manifest.json")
+  done <<< "${checked#*$'\n'}"
 }
 
 check_source() {
   [[ $(git -C "$repo" rev-parse --show-toplevel) == "$repo" ]] || fail 'unexpected checkout root'
   [[ $(git -C "$repo" rev-parse --verify HEAD) == "$head" ]] || fail 'HEAD changed during generation'
-  git -C "$repo" diff --quiet --no-ext-diff --no-textconv HEAD -- ||
+  git -C "$repo" diff --cached --quiet --no-ext-diff --no-textconv "$head" -- &&
+    git -C "$repo" diff --quiet --no-ext-diff --no-textconv -- ||
     fail 'tracked changes detected; generation needs a clean tracked tree'
 }
 
@@ -98,7 +96,7 @@ if [[ $1 == prepare || $1 == generate || $1 == publish ]]; then
   # Cap untrusted input before parsing. Do not echo model output on errors.
   head -c 2097153 > "$stage/request"
   [[ $(wc -c < "$stage/request") -le 2097152 ]] || fail 'input exceeds 2 MiB'
-  jq -es --arg project "$project" --arg head "$head" -f /opt/isolated-agent/knowledge-publish.jq \
+  jq -es --arg project "$project" --arg head "$head" --arg mode publish -f /opt/isolated-agent/knowledge-publish.jq \
     "$stage/request" > "$stage/data.json" || fail 'invalid documentation payload'
   jq -r '.topics[].sources[]' "$stage/data.json" | sort -u > "$stage/paths"
   while IFS= read -r path; do

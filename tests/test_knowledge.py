@@ -155,6 +155,28 @@ class KnowledgeTests(unittest.TestCase):
         self.cli("publish", "api", data=json.dumps(payload), ok=False)
         self.assertFalse((folder / "generated").exists())
 
+    def test_status_rejects_duplicate_and_invalid_topic_metadata(self):
+        self.repo("api")
+        self.cli("publish", "api", data=json.dumps(self.payload()))
+        path = self.storage / "api/generated/manifest.json"
+        original = path.read_text()
+        for change in ({"id": "features/startup"}, {"tags": []}, {"sources": ["../outside"]},
+                       {"symbols": "not a list"}, {"title": ""}):
+            manifest = json.loads(original)
+            manifest["topics"][0].update(change)
+            path.write_text(json.dumps(manifest))
+            with self.subTest(change=change):
+                self.cli("status", "api", ok=False)
+
+    def test_staged_changes_masked_by_worktree(self):
+        git = self.repo("api")
+        path = self.workspace / "api/go.mod"
+        original = path.read_text()
+        path.write_text("staged only")
+        git("add", "go.mod")
+        path.write_text(original)
+        self.cli("prepare", "api", ok=False)
+
     def test_generate_runs_only_once_and_checks_result(self):
         self.repo("api")
         fake = self.root / "codex"
