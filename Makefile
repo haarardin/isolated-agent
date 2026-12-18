@@ -116,8 +116,9 @@ help:
 	  'make remote-doctor  Safe daemon/network diagnostics' \
 	  'make network-check Test rootless network isolation' \
 	  'make network-info  Inspect assigned project network' \
+	  'make git-credential / git-credential-remove   Manage one HTTPS token on the host' \
 	  'make memory-info   Show project-scoped persistent volumes (no secrets)' \
-	  'make network-ensure Create or reuse the project's internal network' \
+	  'make network-ensure Create or reuse the internal project network' \
 	  'make migrate-network CONFIRM=YES   Migrate old network' \
 	  'make up-example     Start agent + PostgreSQL + Redis' \
 	  'make ps-example     Show agent + example services' \
@@ -142,6 +143,10 @@ help:
 	  'make clean          Force-clean this Compose project, keep volumes' \
 	  'make reset-example-db Delete only example PostgreSQL data' \
 	  'make reset-state    Force-clean this Compose project and volumes'
+
+.PHONY: git-credential git-credential-remove
+git-credential git-credential-remove:
+	@python3 -B scripts/git-credential.py $@
 
 memory-info:
 	@printf 'Project path:         %s\n' "$(abspath $(PROJECT_DIR))"

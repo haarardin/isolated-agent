@@ -339,6 +339,57 @@ for mutually trusted projects.
 
 See [network identity and sharing](docs/network-isolation.md).
 
+## One server agent for multiple trusted repositories
+
+Use one dedicated parent directory with a separate Git checkout in each
+subdirectory. Keep the isolated-agent checkout outside that directory.
+For example, set these values in the server's `.env`:
+
+```dotenv
+PROJECT_DIR=/srv/agent/projects
+AGENT_GIT_CREDENTIALS=true
+```
+
+Changing the parent path or Compose project name selects a new state key.
+Expect a fresh Codex login when changing keys. All children share one
+Codex history, memory and trust boundary. **Any process in the agent can
+read every mounted token and modify every checkout.** Use narrowly scoped
+repository tokens and separate agents for projects with different trust
+requirements. The mount only prevents writes through the agent.
+
+From the isolated-agent checkout, run on the host with Git installed:
+
+```bash
+make git-credential   # repeat for each private repository
+```
+
+Enter the exact clone URL (for example
+`https://github.com/haarardin/isolated-agent.git`), Git username and token
+at the prompts. The token prompt disables echo. Use matching HTTPS remotes,
+including the same path case and `.git` suffix. Git selects credentials
+by host and path. SSH keys and host Git configuration stay outside the agent.
+Keep the same username when rotating a token. To change accounts, first
+run `make git-credential-remove` for the URL. This deletes the local entry
+only. Revoke compromised tokens at the provider.
+
+The optional directory `./volumes/git/<project-key>/` contains a Git config
+and **plaintext** credentials (directory mode 0700, files 0600). It is
+excluded from Git and image build contexts. Only the agent receives it at
+`/root/.config/git` read-only. Protect server backups accordingly.
+`make memory-info` shows the key. Token changes take effect on the next
+Git lookup. After enabling or disabling the mount, finish active tasks and
+run `make recreate-agent` then `make up` for an existing deployment.
+`make start` reuses the previous mounts. Disabling the feature leaves
+the host files intact.
+
+For a new deployment, follow the build and Remote Control steps below.
+Use `make shell` to clone into `/workspace` or ask Codex to do it from
+Android. Name the directory in each task, for example
+`Use /workspace/api and /workspace/web. Check the API change in both.`
+Use `git -C /workspace/api status` for a specific checkout. Set commit
+author information locally per checkout as needed. Avoid concurrent edits
+to the same checkout from the terminal and phone.
+
 ## Start Codex Remote Control from Android
 
 For a complete step-by-step setup, **start here**:

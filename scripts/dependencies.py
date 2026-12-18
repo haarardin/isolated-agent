@@ -380,7 +380,58 @@ def verify_opencode_user_config():
     return path
 
 
+GIT_TARGET = "/root/.config/git"
+# credential-store treats an absent path as a wildcard. Check the request
+# before forwarding it, even with useHttpPath enabled.
+GIT_CONFIG = r"""[credential]
+    useHttpPath = true
+    helper = "!f() { \
+        test x$1 = xget || return 0; \
+        request=$(cat); \
+        printf '%s\\n' \"$request\" | grep -q '^path=.' || return 0; \
+        printf '%s\\n' \"$request\" | git credential-store --file \"$HOME/.config/git/credentials\" get; \
+    }; f"
+"""
+
+
+def git_directory():
+    flag = os.environ.get("AGENT_GIT_CREDENTIALS", "false")
+    if flag == "false":
+        return None
+    if flag != "true":
+        err("AGENT_GIT_CREDENTIALS must be true or false")
+    project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
+    workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
+    key = hashlib.sha256((project + "\0" + str(workspace)).encode()).hexdigest()[:24]
+    base = ROOT / "volumes" / "git"
+    directory = base / key
+    if directory.resolve() != directory or workspace.is_relative_to(base) or base.is_relative_to(workspace):
+        err("Git credentials require a separate, non-symlink directory outside PROJECT_DIR")
+    return directory
+
+
+def prepare_git(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
+        err("Git directory must be private and owned by the current user")
+    for path in directory.iterdir():
+        if (path.name not in ("config", "credentials") or path.is_symlink()
+                or not path.is_file() or path.stat().st_nlink != 1
+                or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077):
+            err("Unexpected or unsafe file in Git credential directory")
+    config = directory / "config"
+    if not config.exists():
+        with config.open("x") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(GIT_CONFIG)
+    elif config.read_text() != GIT_CONFIG:
+        err("Unexpected Git helper config in credential directory")
+
+
 def prepare_tool_state(data):
+    directory = git_directory()
+    if directory:
+        prepare_git(directory)
     if agent_enabled(data, "opencode"):
         verify_opencode_user_config()
     project_name = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
@@ -437,7 +488,8 @@ def generate(data, folder=OUT):
                     [*enabled_agents(data), *enabled(data)]
                     if t.get("state") and (t.get("placement", "embedded") == "embedded")
                     and t["id"] != "codex"]
-    if agent_enabled(data, "codex") or agent_states:
+    git_dir = git_directory()
+    if agent_enabled(data, "codex") or agent_states or git_dir:
         compose += ["  agent:", "    volumes:"]
         if agent_enabled(data, "codex"):
             compose += ["      - type: ${CODEX_STATE_MOUNT_TYPE:-bind}",
@@ -453,6 +505,14 @@ def generate(data, folder=OUT):
     if agent_enabled(data, "opencode"):
         compose.append("      - " + json.dumps(
             str(opencode_user_config()) + ":/opt/isolated-agent/opencode-user.jsonc:ro"))
+    if git_dir:
+        compose += ["      - type: bind",
+                    "        source: " + json.dumps(str(git_dir)),
+                    "        target: " + GIT_TARGET,
+                    "        read_only: true",
+                    "    environment:",
+                    "      GIT_CONFIG_GLOBAL: " + GIT_TARGET + "/config",
+                    '      GIT_TERMINAL_PROMPT: "0"']
     mcp = ["# Generated MCP configuration"]
     opencode_servers = {}
     for tool in enabled(data):
