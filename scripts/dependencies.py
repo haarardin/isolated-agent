@@ -103,7 +103,8 @@ def check_step(step, where):
         err(where + ": unsupported keys " + repr(set(step)-allowed))
 
 
-PROTECTED_STATE_TARGETS = ("/root/.codex", "/workspace", "/root/.cache", "/tmp", "/run")
+GIT_TARGET = "/root/.config/git"
+PROTECTED_STATE_TARGETS = (GIT_TARGET, "/knowledge", "/root/.codex", "/workspace", "/root/.cache", "/tmp", "/run")
 
 
 def mount_overlap(a, b):
@@ -111,7 +112,7 @@ def mount_overlap(a, b):
 
 
 def validate_state_target(target, owner, seen):
-    if target != posixpath.normpath(target) or not target.startswith("/") or target == "/":
+    if target.startswith("//") or target != posixpath.normpath(target) or not target.startswith("/") or target == "/":
         err(owner + ": state target must be a canonical absolute directory")
     for protected in PROTECTED_STATE_TARGETS:
         if mount_overlap(target, protected):
@@ -380,7 +381,90 @@ def verify_opencode_user_config():
     return path
 
 
+# credential-store treats an absent path as a wildcard. Check the request
+# before forwarding it, even with useHttpPath enabled.
+GIT_CONFIG = r"""[credential]
+    useHttpPath = true
+    helper = "!f() { \
+        test x$1 = xget || return 0; \
+        request=$(cat); \
+        printf '%s\\n' \"$request\" | grep -q '^path=.' || return 0; \
+        printf '%s\\n' \"$request\" | git credential-store --file \"$HOME/.config/git/credentials\" get; \
+    }; f"
+"""
+
+
+def workspace_volume(setting, name):
+    flag = os.environ.get(setting, "false")
+    if flag == "false":
+        return None
+    if flag != "true":
+        err(setting + " must be true or false")
+    project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
+    workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
+    key = hashlib.sha256((project + "\0" + str(workspace)).encode()).hexdigest()[:24]
+    base = ROOT / "volumes" / name
+    directory = base / key
+    if directory.resolve() != directory or workspace.is_relative_to(base) or base.is_relative_to(workspace):
+        err(setting + " requires a separate, non-symlink directory outside PROJECT_DIR")
+    return directory
+
+
+def git_directory():
+    return workspace_volume("AGENT_GIT_CREDENTIALS", "git")
+
+
+def knowledge_directory():
+    return workspace_volume("AGENT_KNOWLEDGE", "knowledge")
+
+
+def prepare_git(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
+        err("Git directory must be private and owned by the current user")
+    for path in directory.iterdir():
+        if (path.name not in ("config", "credentials") or path.is_symlink()
+                or not path.is_file() or path.stat().st_nlink != 1
+                or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077):
+            err("Unexpected or unsafe file in Git credential directory")
+    config = directory / "config"
+    if not config.exists():
+        with config.open("x") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(GIT_CONFIG)
+    elif config.read_text() != GIT_CONFIG:
+        err("Unexpected Git helper config in credential directory")
+
+
+def check_volume_sources(data):
+    # A second bind of the same host tree can defeat a read-only mount,
+    # including via a sidecar or after an optional volume is disabled.
+    project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
+    sources = [(ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()]
+    if agent_enabled(data, "codex") and os.environ.get("CODEX_STATE_MOUNT_TYPE", "bind") == "bind":
+        sources.append((ROOT / os.environ.get("CODEX_STATE_MOUNT_SOURCE", "./volumes/codex")).resolve())
+    for item in [*enabled_agents(data), *enabled(data)]:
+        path = state_dir(item, project)
+        if path is not None:
+            sources.append(path)
+    for name, flag in (("git", "AGENT_GIT_CREDENTIALS"), ("knowledge", "AGENT_KNOWLEDGE")):
+        base = (ROOT / "volumes" / name).resolve()
+        protected = base.exists() or os.environ.get(flag) == "true"
+        for source in sources:
+            if source.is_relative_to(base) or (protected and base.is_relative_to(source)):
+                err(f"Workspace or runtime state overlaps reserved volumes/{name}")
+
+
 def prepare_tool_state(data):
+    check_volume_sources(data)
+    knowledge = knowledge_directory()
+    if knowledge:
+        knowledge.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if knowledge.stat().st_uid != os.getuid() or knowledge.stat().st_mode & 0o077:
+            err("Knowledge directory must be private and owned by the current user")
+    directory = git_directory()
+    if directory:
+        prepare_git(directory)
     if agent_enabled(data, "opencode"):
         verify_opencode_user_config()
     project_name = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
@@ -413,7 +497,36 @@ def enabled(data):
     return [t for t in data.get("agent_tools", []) if t.get("enabled", True)]
 
 
+def stdio_command(tool):
+    integration = tool["integration"]
+    command = integration["command"]
+    args = integration.get("args", [])
+    mode = os.environ.get("SERENA_MULTI_PROJECT", "false")
+    if tool["id"] != "serena" or mode == "false":
+        return [command, *args]
+    if mode != "true":
+        err("SERENA_MULTI_PROJECT must be true or false")
+    if (tool.get("state", {}).get("target") != "/root/.serena"
+            or PurePosixPath(command).name != "serena"
+            or args[:1] != ["start-mcp-server"]
+            or [a for a in args if a.startswith("--transport")] != ["--transport=stdio"]
+            or [a for a in args if a.startswith("--context")] != ["--context=codex"]
+            # A positional argument is a second (deprecated) project selector.
+            or any(not a.startswith("--") or a == "--" for a in args[1:])
+            or args.count("--project=/workspace") != 1
+            or any(a.startswith("--project") and a != "--project=/workspace" for a in args)):
+        err("SERENA_MULTI_PROJECT requires the standard Serena stdio command with --project=/workspace and /root/.serena")
+    python = str(PurePosixPath(command).parent / "python")
+    return [python, "-I", "/opt/isolated-agent/serena-session.py", command,
+            *(a for a in args if a != "--project=/workspace")]
+
+
 def generate(data, folder=OUT):
+    check_volume_sources(data)
+    if os.environ.get("SERENA_MULTI_PROJECT", "false") != "false" and not any(
+            t["id"] == "serena" and t.get("integration", {}).get("transport") == "stdio"
+            for t in enabled(data)):
+        err("SERENA_MULTI_PROJECT requires the enabled embedded Serena stdio tool")
     folder.mkdir(parents=True, exist_ok=True)
     lines = ["# Generated file: no manual changes.",
              "ARG BASE_IMAGE=localhost/isolated-agent-base:dev",
@@ -437,7 +550,9 @@ def generate(data, folder=OUT):
                     [*enabled_agents(data), *enabled(data)]
                     if t.get("state") and (t.get("placement", "embedded") == "embedded")
                     and t["id"] != "codex"]
-    if agent_enabled(data, "codex") or agent_states:
+    git_dir = git_directory()
+    knowledge = knowledge_directory()
+    if agent_enabled(data, "codex") or agent_states or git_dir or knowledge:
         compose += ["  agent:", "    volumes:"]
         if agent_enabled(data, "codex"):
             compose += ["      - type: ${CODEX_STATE_MOUNT_TYPE:-bind}",
@@ -453,6 +568,19 @@ def generate(data, folder=OUT):
     if agent_enabled(data, "opencode"):
         compose.append("      - " + json.dumps(
             str(opencode_user_config()) + ":/opt/isolated-agent/opencode-user.jsonc:ro"))
+    if knowledge:
+        compose += ["      - type: bind",
+                    "        source: " + json.dumps(str(knowledge)),
+                    "        target: /knowledge",
+                    "        read_only: false"]
+    if git_dir:
+        compose += ["      - type: bind",
+                    "        source: " + json.dumps(str(git_dir)),
+                    "        target: " + GIT_TARGET,
+                    "        read_only: true",
+                    "    environment:",
+                    "      GIT_CONFIG_GLOBAL: " + GIT_TARGET + "/config",
+                    '      GIT_TERMINAL_PROMPT: "0"']
     mcp = ["# Generated MCP configuration"]
     opencode_servers = {}
     for tool in enabled(data):
@@ -478,8 +606,9 @@ def generate(data, folder=OUT):
         i = tool["integration"]
         mcp += ["", "[mcp_servers." + tid + "]"]
         if i["transport"] == "stdio":
-            mcp += ["command = " + json.dumps(i["command"]), "args = " + json.dumps(i.get("args", []))]
-            opencode_servers[tid] = {"type": "local", "command": [i["command"], *i.get("args", [])]}
+            argv = stdio_command(tool)
+            mcp += ["command = " + json.dumps(argv[0]), "args = " + json.dumps(argv[1:])]
+            opencode_servers[tid] = {"type": "local", "command": argv}
         else:
             url = i["url"] if where == "external" else ("http://" + project_name + "-tool-" + tid + ":" + str(tool["runtime"]["port"]) + i.get("path", "/mcp"))
             mcp += ["url = " + json.dumps(url)]
@@ -506,6 +635,7 @@ def generate(data, folder=OUT):
         lsp_bindings.append({
             "tool": tool["id"],
             "adapter": binding["adapter"],
+            "multi_project": tool["id"] == "serena" and os.environ.get("SERENA_MULTI_PROJECT") == "true",
             "state": tool["state"]["target"],
             "python": str(tool_bin.parent / "python"),
             "command": tool["integration"]["command"],

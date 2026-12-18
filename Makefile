@@ -116,8 +116,22 @@ help:
 	  'make remote-doctor  Safe daemon/network diagnostics' \
 	  'make network-check Test rootless network isolation' \
 	  'make network-info  Inspect assigned project network' \
+	  'make git-credential / git-credential-remove   Manage one HTTPS token on the host' \
+	  'make projects                       List Git checkouts inside the agent' \
+	  'make agent PROJECT=name             Start in one checkout' \
+	  'make lsp-doctor PROJECT=name        Probe one checkout' \
+	  'make knowledge-init [PROJECT=name]    Create project notes from Git HEAD' \
+	  'make knowledge-generate [PROJECT=name]  Run Codex to document one checkout' \
+	  'make knowledge-audit [PROJECT=name]   Check notes against Git HEAD' \
+	  'make knowledge-journal [PROJECT=name] List decisions, incidents and tasks' \
+	  'make knowledge-record [PROJECT=name]  Append a JSON record from stdin' \
+	  'make knowledge-plan [PROJECT=name]    Preview affected topics without Codex' \
+	  'make knowledge-update [PROJECT=name]  Review and refresh affected topics' \
+	  'make knowledge-search PROJECT=api QUERY=term   Rank project notes' \
+	  'make knowledge-context PROJECT=api QUERY=term  Show matching excerpts' \
+	  'make knowledge-status [PROJECT=name]  Compare notes with Git HEAD' \
 	  'make memory-info   Show project-scoped persistent volumes (no secrets)' \
-	  'make network-ensure Create or reuse the project's internal network' \
+	  'make network-ensure Create or reuse the internal project network' \
 	  'make migrate-network CONFIRM=YES   Migrate old network' \
 	  'make up-example     Start agent + PostgreSQL + Redis' \
 	  'make ps-example     Show agent + example services' \
@@ -142,6 +156,29 @@ help:
 	  'make clean          Force-clean this Compose project, keep volumes' \
 	  'make reset-example-db Delete only example PostgreSQL data' \
 	  'make reset-state    Force-clean this Compose project and volumes'
+
+.PHONY: projects knowledge-init knowledge-generate knowledge-status knowledge-plan knowledge-update knowledge-audit knowledge-journal knowledge-record
+projects:
+	@$(COMPOSE) exec -T agent workspace-project list
+
+.PHONY: knowledge-search knowledge-context
+ifneq (,$(filter knowledge-search knowledge-context,$(MAKECMDGOALS)))
+# Pass the literal query as one argument, including dollar signs.
+override export QUERY := $(value QUERY)
+endif
+knowledge-search knowledge-context:
+	@test "$$AGENT_KNOWLEDGE" = true || { echo "Enable AGENT_KNOWLEDGE and rebuild the Project image"; exit 1; }
+	@bash scripts/check-agent-state.sh
+	@$(COMPOSE) exec -T agent knowledge $(@:knowledge-%=%) "$${PROJECT:-.}" "$$QUERY" --limit "$${LIMIT:-3}" --chars "$${CHARS:-3200}"
+
+knowledge-init knowledge-generate knowledge-status knowledge-plan knowledge-update knowledge-audit knowledge-journal knowledge-record:
+	@test "$$AGENT_KNOWLEDGE" = true || { echo "Set AGENT_KNOWLEDGE=true and recreate the agent"; exit 1; }
+	@bash scripts/check-agent-state.sh
+	@$(COMPOSE) exec -T agent knowledge $(@:knowledge-%=%) "$${PROJECT:-.}"
+
+.PHONY: git-credential git-credential-remove
+git-credential git-credential-remove:
+	@python3 -B scripts/git-credential.py $@
 
 memory-info:
 	@printf 'Project path:         %s\n' "$(abspath $(PROJECT_DIR))"
@@ -200,7 +237,7 @@ doctor:
 # Deep check: starts Serena's real language servers and queries symbols.
 # Run after a project has source files; empty workspace is not a valid LSP probe.
 lsp-doctor:
-	@bash scripts/compose.sh exec agent bash /usr/local/bin/isolated-agent-tool-lsp-runtime probe
+	@bash scripts/compose.sh exec agent bash /usr/local/bin/isolated-agent-tool-lsp-runtime probe "$${PROJECT:-.}"
 
 build: build-base build-project
 
@@ -264,6 +301,7 @@ build-project: deps-build
 	$(PODMAN) build \
 		-f images/project/Containerfile \
 		--build-arg DEPENDENCIES_IMAGE="$(DEPENDENCIES_IMAGE)" \
+		--build-arg AGENT_KNOWLEDGE="$(AGENT_KNOWLEDGE)" \
 		--build-arg PROJECT_APT_PACKAGES="$(PROJECT_APT_PACKAGES)" \
 		--build-arg CODEX_AGENTS_FILE="$(CODEX_AGENTS_FILE)" \
 		--build-arg CODEX_MODEL="$(CODEX_MODEL)" \

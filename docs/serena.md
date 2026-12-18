@@ -72,6 +72,78 @@ npm. Install them only when the workspace needs them:
 Only keep one `[[agent_tools]] id = "serena"` entry. Do not duplicate it
 to "make Serena for Codex" and "make Serena for OpenCode."
 
+## Switch between repositories in one container
+
+Start with an enabled embedded Serena 1.7 stdio example above. Keep its
+original `--project=/workspace` argument in the TOML. Set the following
+in the host checkout's `.env` and use a parent directory containing
+separate Git checkouts such as `api/` and `web/`.
+
+```dotenv
+PROJECT_DIR=/srv/agent/projects
+SERENA_MULTI_PROJECT=true
+AGENT_KNOWLEDGE=true
+```
+
+Knowledge is optional. The selector and Serena work without it. The
+multi-project setting is applied when generating the image configuration.
+It requires the embedded tool named `serena` with its standard venv,
+stdio transport, Codex context and persistent `/root/.serena` mount.
+Changing the setting requires a rebuild and container recreation. After
+finishing active turns in an existing deployment, run:
+
+```bash
+make build-project
+make recreate-agent
+make up
+make projects
+make knowledge-init PROJECT=api   # optional, once per checkout
+make lsp-doctor PROJECT=api       # requires declared LSP bindings
+make agent PROJECT=api
+```
+
+`make agent opencode PROJECT=api` works with an enabled OpenCode runtime.
+Use the example's `--option=value` syntax for any extra Serena arguments.
+The selector checks direct Git directories inside the running agent, rejects
+symlinked checkouts, .git, .serena and .serena/memories and starts the client in the requested checkout. Without PROJECT,
+the client still starts at /workspace. The LSP probe requires a name in
+multi-project mode. Existing test and integration recipes still use the
+workspace root. Run project-specific checks from the selected directory.
+
+For Android, restart Remote Control after recreation. Ask Codex to work in
+`/workspace/api` and activate that absolute path using Serena. To change
+projects, ask it to activate `/workspace/web` before the next symbol search.
+A shell command cannot change another MCP process's active project.
+The global Codex instructions describe this sequence. With a custom
+AGENTS template or OpenCode, include the same instructions in your policy.
+
+The generated Codex and OpenCode commands remove the fixed parent project.
+If Serena starts in a direct Git checkout, the launcher selects it.
+Otherwise it waits for `activate_project`. Verify the path in the activation
+response. One stdio server works on one repository at a time. Switch
+sequentially within it. Different stdio processes can work concurrently.
+Two threads sharing one MCP process also share its active project.
+
+Each process gets a temporary SERENA_HOME under /tmp, with a copy of global
+settings, an empty registration list and access to custom contexts, modes
+and prompt templates. Existing explicit trust rules are retained. The
+launcher does not add trusted paths. Registry changes, session logs and
+global memories in that temporary home are transient. Per-repository
+memories and caches use `<checkout>/.serena/` even when the global config
+has a custom location. Back up or migrate existing custom memories before
+switching. This separates project context within a shared filesystem.
+All processes in the agent retain access to all mounted projects.
+
+Set `SERENA_MULTI_PROJECT=false` and rebuild/recreate to restore the
+original fixed root and persistent global Serena home.
+
+### Optional live test
+
+Run `python tests/serena_live.py` with the Python interpreter from a
+Serena 1.7.0 venv and `jedi-language-server` available on PATH. The test
+uses two temporary Python projects, checks symbols and memories across
+two concurrent MCP clients, and verifies that the shared config is intact.
+
 ## Build, start and verify
 
 ```bash

@@ -25,6 +25,26 @@ workspace = by_dest.get("/workspace", {})
 if os.path.realpath(workspace.get("Source", "")) != os.path.realpath(expected_path):
     fail("existing agent uses another PROJECT_DIR")
 
+knowledge = by_dest.get("/knowledge")
+if os.environ.get("AGENT_KNOWLEDGE") == "true":
+    expected = pathlib.Path("volumes/knowledge") / os.environ["CODEX_PROJECT_KEY"]
+    if (not knowledge or knowledge.get("Type") != "bind"
+            or knowledge.get("RW") is not True
+            or os.path.realpath(knowledge.get("Source", "")) != str(expected.resolve())):
+        fail("missing or incorrect writable knowledge mount")
+elif knowledge is not None:
+    fail("disabled knowledge volume is still mounted")
+
+git_mount = by_dest.get("/root/.config/git")
+if os.environ.get("AGENT_GIT_CREDENTIALS") == "true":
+    expected_git = pathlib.Path("volumes/git") / os.environ["CODEX_PROJECT_KEY"]
+    if (not git_mount or git_mount.get("Type") != "bind"
+            or git_mount.get("RW") is not False
+            or os.path.realpath(git_mount.get("Source", "")) != str(expected_git.resolve())):
+        fail("missing or incorrect read-only Git credential mount")
+elif git_mount is not None:
+    fail("disabled Git credentials are still mounted")
+
 codex = by_dest.get("/root/.codex")
 if codex_on == "true":
     if codex is None:

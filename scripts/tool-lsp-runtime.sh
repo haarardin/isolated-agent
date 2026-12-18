@@ -8,9 +8,18 @@ case "$mode" in
   apply|check|probe) ;;
   *) echo "Usage: tool-lsp-runtime.sh apply|check|probe" >&2; exit 2 ;;
 esac
+project_root=/workspace
+if [[ $mode == probe && ${2:-.} != . ]]; then
+  project_root="$(workspace-project path "$2")"
+fi
 manifest=/opt/isolated-agent/tool-lsp.json
 [[ -f "$manifest" ]] || { echo "ERROR: tool-lsp.json missing; rebuild Project image" >&2; exit 1; }
 jq -e 'type == "array"' "$manifest" >/dev/null
+
+if [[ $mode == probe ]] && jq -e 'length == 0' "$manifest" >/dev/null; then
+  echo "No LSP bindings to probe. Configure [agent_tools.lsp] and rebuild." >&2
+  exit 2
+fi
 
 while IFS= read -r tool; do
   python_bin="$(jq -r '.python' <<<"$tool")"
@@ -31,8 +40,12 @@ while IFS= read -r tool; do
     adapter="$(jq -r '.adapter' <<<"$tool")"
     case "$adapter" in
       serena)
-        echo "Probing Serena LSP via project health-check (/workspace) ..."
-        timeout 120 "$server_bin" project health-check /workspace
+        if [[ $project_root == /workspace ]] && jq -e '.multi_project' <<<"$tool" >/dev/null; then
+          echo "Select a checkout with make lsp-doctor PROJECT=name" >&2
+          exit 2
+        fi
+        echo "Probing Serena LSP via project health-check ($project_root) ..."
+        timeout 120 "$server_bin" project health-check "$project_root"
         ;;
       *) echo "ERROR: no probe for LSP consumer $adapter" >&2; exit 1 ;;
     esac
