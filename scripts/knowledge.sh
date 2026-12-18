@@ -27,9 +27,12 @@ head=$(git -C "$repo" rev-parse --verify 'HEAD^{commit}') || fail 'commit the pr
 
 status() {
   local manifest=$dest/manifest.json indexed state
-  [[ -f $manifest && ! -L $manifest && -f $dest/INDEX.md && ! -L $dest/INDEX.md ]] ||
+  [[ -f $manifest && ! -L $manifest && -f $dest/INDEX.md && ! -L $dest/INDEX.md &&
+     ! -L $dest/architecture && -f $dest/architecture/inventory.md &&
+     ! -L $dest/architecture/inventory.md ]] ||
     fail 'incomplete project notes; inspect the directory before continuing'
-  indexed=$(jq -er --arg project "$project" '
+  indexed=$(jq -ser --arg project "$project" '
+    select(length == 1) | .[0] |
     select(.schema_version == 1 and .project == $project)
     | .inventory_commit | strings | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
   ' "$manifest") || fail 'invalid project manifest'

@@ -68,6 +68,19 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual((folder / "INDEX.md").read_text(), "manual notes")
         self.assertEqual(json.loads((folder / "manifest.json").read_text()), manifest)
 
+    def test_incomplete_or_ambiguous_snapshot_fails_closed(self):
+        self.repo("api")
+        self.cli("init", "api")
+        folder = self.storage / "api"
+        manifest = folder / "manifest.json"
+        original = manifest.read_text()
+        manifest.write_text(original + original)
+        self.cli("status", "api", ok=False)
+        manifest.write_text(original)
+        (folder / "architecture/inventory.md").unlink()
+        self.cli("status", "api", ok=False)
+        self.cli("init", "api", ok=False)
+
     def test_single_checkout_and_boundaries(self):
         self.repo(".")
         self.cli("init")

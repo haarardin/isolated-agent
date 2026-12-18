@@ -103,7 +103,8 @@ def check_step(step, where):
         err(where + ": unsupported keys " + repr(set(step)-allowed))
 
 
-PROTECTED_STATE_TARGETS = ("/root/.codex", "/workspace", "/root/.cache", "/tmp", "/run")
+GIT_TARGET = "/root/.config/git"
+PROTECTED_STATE_TARGETS = (GIT_TARGET, "/knowledge", "/root/.codex", "/workspace", "/root/.cache", "/tmp", "/run")
 
 
 def mount_overlap(a, b):
@@ -111,7 +112,7 @@ def mount_overlap(a, b):
 
 
 def validate_state_target(target, owner, seen):
-    if target != posixpath.normpath(target) or not target.startswith("/") or target == "/":
+    if target.startswith("//") or target != posixpath.normpath(target) or not target.startswith("/") or target == "/":
         err(owner + ": state target must be a canonical absolute directory")
     for protected in PROTECTED_STATE_TARGETS:
         if mount_overlap(target, protected):
@@ -380,7 +381,6 @@ def verify_opencode_user_config():
     return path
 
 
-GIT_TARGET = "/root/.config/git"
 # credential-store treats an absent path as a wildcard. Check the request
 # before forwarding it, even with useHttpPath enabled.
 GIT_CONFIG = r"""[credential]
@@ -436,7 +436,27 @@ def prepare_git(directory):
         err("Unexpected Git helper config in credential directory")
 
 
+def check_volume_sources(data):
+    # A second bind of the same host tree can defeat a read-only mount,
+    # including via a sidecar or after an optional volume is disabled.
+    project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
+    sources = [(ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()]
+    if agent_enabled(data, "codex") and os.environ.get("CODEX_STATE_MOUNT_TYPE", "bind") == "bind":
+        sources.append((ROOT / os.environ.get("CODEX_STATE_MOUNT_SOURCE", "./volumes/codex")).resolve())
+    for item in [*enabled_agents(data), *enabled(data)]:
+        path = state_dir(item, project)
+        if path is not None:
+            sources.append(path)
+    for name, flag in (("git", "AGENT_GIT_CREDENTIALS"), ("knowledge", "AGENT_KNOWLEDGE")):
+        base = (ROOT / "volumes" / name).resolve()
+        protected = base.exists() or os.environ.get(flag) == "true"
+        for source in sources:
+            if source.is_relative_to(base) or (protected and base.is_relative_to(source)):
+                err(f"Workspace or runtime state overlaps reserved volumes/{name}")
+
+
 def prepare_tool_state(data):
+    check_volume_sources(data)
     knowledge = knowledge_directory()
     if knowledge:
         knowledge.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -478,6 +498,7 @@ def enabled(data):
 
 
 def generate(data, folder=OUT):
+    check_volume_sources(data)
     folder.mkdir(parents=True, exist_ok=True)
     lines = ["# Generated file: no manual changes.",
              "ARG BASE_IMAGE=localhost/isolated-agent-base:dev",
