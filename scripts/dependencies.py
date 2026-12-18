@@ -497,8 +497,33 @@ def enabled(data):
     return [t for t in data.get("agent_tools", []) if t.get("enabled", True)]
 
 
+def stdio_command(tool):
+    integration = tool["integration"]
+    command = integration["command"]
+    args = integration.get("args", [])
+    mode = os.environ.get("SERENA_MULTI_PROJECT", "false")
+    if tool["id"] != "serena" or mode == "false":
+        return [command, *args]
+    if mode != "true":
+        err("SERENA_MULTI_PROJECT must be true or false")
+    if (tool.get("state", {}).get("target") != "/root/.serena"
+            or PurePosixPath(command).name != "serena"
+            or args[:1] != ["start-mcp-server"]
+            or "--transport=stdio" not in args or "--context=codex" not in args
+            or args.count("--project=/workspace") != 1
+            or any(a.startswith("--project") and a != "--project=/workspace" for a in args)):
+        err("SERENA_MULTI_PROJECT requires the standard Serena stdio command with --project=/workspace and /root/.serena")
+    python = str(PurePosixPath(command).parent / "python")
+    return [python, "-I", "/opt/isolated-agent/serena-session.py", command,
+            *(a for a in args if a != "--project=/workspace")]
+
+
 def generate(data, folder=OUT):
     check_volume_sources(data)
+    if os.environ.get("SERENA_MULTI_PROJECT", "false") != "false" and not any(
+            t["id"] == "serena" and t.get("integration", {}).get("transport") == "stdio"
+            for t in enabled(data)):
+        err("SERENA_MULTI_PROJECT requires the enabled embedded Serena stdio tool")
     folder.mkdir(parents=True, exist_ok=True)
     lines = ["# Generated file: no manual changes.",
              "ARG BASE_IMAGE=localhost/isolated-agent-base:dev",
@@ -578,8 +603,9 @@ def generate(data, folder=OUT):
         i = tool["integration"]
         mcp += ["", "[mcp_servers." + tid + "]"]
         if i["transport"] == "stdio":
-            mcp += ["command = " + json.dumps(i["command"]), "args = " + json.dumps(i.get("args", []))]
-            opencode_servers[tid] = {"type": "local", "command": [i["command"], *i.get("args", [])]}
+            argv = stdio_command(tool)
+            mcp += ["command = " + json.dumps(argv[0]), "args = " + json.dumps(argv[1:])]
+            opencode_servers[tid] = {"type": "local", "command": argv}
         else:
             url = i["url"] if where == "external" else ("http://" + project_name + "-tool-" + tid + ":" + str(tool["runtime"]["port"]) + i.get("path", "/mcp"))
             mcp += ["url = " + json.dumps(url)]
@@ -606,6 +632,7 @@ def generate(data, folder=OUT):
         lsp_bindings.append({
             "tool": tool["id"],
             "adapter": binding["adapter"],
+            "multi_project": tool["id"] == "serena" and os.environ.get("SERENA_MULTI_PROJECT") == "true",
             "state": tool["state"]["target"],
             "python": str(tool_bin.parent / "python"),
             "command": tool["integration"]["command"],

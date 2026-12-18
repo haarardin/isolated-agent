@@ -117,6 +117,9 @@ help:
 	  'make network-check Test rootless network isolation' \
 	  'make network-info  Inspect assigned project network' \
 	  'make git-credential / git-credential-remove   Manage one HTTPS token on the host' \
+	  'make projects                       List Git checkouts inside the agent' \
+	  'make agent PROJECT=name             Start in one checkout' \
+	  'make lsp-doctor PROJECT=name        Probe one checkout' \
 	  'make knowledge-init [PROJECT=name]    Create project notes from Git HEAD' \
 	  'make knowledge-status [PROJECT=name]  Compare notes with Git HEAD' \
 	  'make memory-info   Show project-scoped persistent volumes (no secrets)' \
@@ -146,7 +149,10 @@ help:
 	  'make reset-example-db Delete only example PostgreSQL data' \
 	  'make reset-state    Force-clean this Compose project and volumes'
 
-.PHONY: knowledge-init knowledge-status
+.PHONY: projects knowledge-init knowledge-status
+projects:
+	@$(COMPOSE) exec -T agent workspace-project list
+
 knowledge-init knowledge-status:
 	@test "$$AGENT_KNOWLEDGE" = true || { echo "Set AGENT_KNOWLEDGE=true and recreate the agent"; exit 1; }
 	@bash scripts/check-agent-state.sh
@@ -213,7 +219,7 @@ doctor:
 # Deep check: starts Serena's real language servers and queries symbols.
 # Run after a project has source files; empty workspace is not a valid LSP probe.
 lsp-doctor:
-	@bash scripts/compose.sh exec agent bash /usr/local/bin/isolated-agent-tool-lsp-runtime probe
+	@bash scripts/compose.sh exec agent bash /usr/local/bin/isolated-agent-tool-lsp-runtime probe "$${PROJECT:-.}"
 
 build: build-base build-project
 

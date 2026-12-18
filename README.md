@@ -390,6 +390,18 @@ Use `git -C /workspace/api status` for a specific checkout. Set commit
 author information locally per checkout as needed. Avoid concurrent edits
 to the same checkout from the terminal and phone.
 
+### Serena across checkouts
+
+With the embedded Serena 1.7 example enabled, set
+`SERENA_MULTI_PROJECT=true` before building the Project image. After
+rebuilding and recreating the agent, list checkouts with `make projects`
+and launch a client with `make agent PROJECT=api`. From Android, name
+the checkout and ask Codex to activate its absolute path through Serena.
+The optional knowledge volume is independent of this setting.
+
+See [switching repositories](docs/serena.md#switch-between-repositories-in-one-container)
+for the LSP probe, session lifetime and migration from a custom memory path.
+
 ## Optional project knowledge
 
 Set `AGENT_KNOWLEDGE=true` in the host checkout's `.env`. This works
