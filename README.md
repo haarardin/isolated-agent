@@ -446,10 +446,43 @@ stable checkout names because replacing a directory reuses its notes.
 Initialization uses Git filenames only, without a model call, source text
 or remote URLs. It skips common dependency/build directories and paths with
 unsupported characters in the listings. It never rewrites existing notes.
-Status compares the inventory commit with HEAD only. It ignores uncommitted
-edits and does not check the accuracy of technical notes. A changed HEAD
-reports `outdated`. Semantic analysis and incremental updates are separate
-future steps. Disabling the mount and recreating the agent retains host data.
+Disabling the mount and recreating the agent retains host data.
+
+### Generate technical documentation on demand
+
+With Codex enabled and signed in, rebuild the Project image and recreate
+the agent once as described above. For a fresh checkout with at least one
+commit and no tracked modifications, run **one** of these alternatives.
+
+- On the host run `make knowledge-generate PROJECT=api`. It initializes the
+  inventory if needed and calls `codex exec` inside the agent. This consumes
+  model usage and uses the configured Codex permissions. Only run it for
+  trusted repositories.
+- In an existing Codex conversation, including Android Remote Control,
+  send `$knowledge-init api` as a message. For a repository directly at
+  /workspace send `$knowledge-init .` or omit PROJECT from the host command.
+  If the mobile client has no skill picker, ask Codex to follow
+  `/etc/codex/skills/knowledge-init/SKILL.md` for the named checkout.
+
+The [manual skill](skills/knowledge-init/SKILL.md) traces entry points,
+behavior, invariants, dependencies and tests. It uses Serena when available
+and targeted Git queries otherwise. It records gaps and links each topic
+to committed paths. Large projects get a first pass over core flows, with
+up to 32 topics. The agent should avoid secrets. The publisher checks
+common credential patterns and file paths, but cannot detect every secret
+or verify the model's conclusions. Review generated content before sharing.
+
+For `api`, search `/knowledge/api/generated/INDEX.md` for matching tags.
+The sibling manifest records the commit, symbols and source paths per topic.
+The publisher validates one batch and installs it together under generated/.
+Your original INDEX.md, inventory, and hand-written pages are preserved.
+Repeating generation leaves the existing snapshot intact. A failed initial
+publication can be retried. Avoid starting simultaneous runs for one checkout.
+
+`make knowledge-status PROJECT=api` reports inventory and documentation
+separately. A changed HEAD reports `outdated`. Status ignores uncommitted
+edits. Generation rejects tracked changes and only accepts committed source
+references. Incremental refresh is a later step.
 
 ## Start Codex Remote Control from Android
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs inside the agent. Only inspect committed paths, never project code or remotes.
+# Inside the agent. Only generate launches Codex. Init remains a filenames-only operation.
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -7,8 +7,8 @@ workspace=/workspace
 storage=/knowledge
 
 fail() { printf 'knowledge: %s\n' "$*" >&2; exit 1; }
-[[ $# -ge 1 && $# -le 2 && ( $1 == init || $1 == status ) ]] ||
-  fail 'usage: knowledge {init|status} [project]'
+[[ $# -ge 1 && $# -le 2 && $1 =~ ^(init|status|prepare|generate|publish)$ ]] ||
+  fail 'usage: knowledge {init|status|prepare|generate|publish} [project]'
 project=${2:-.}
 if [[ $project == . ]]; then
   repo=$workspace
@@ -41,8 +41,101 @@ status() {
   printf '%s/INDEX.md\nInventory: %s (snapshot %.12s, HEAD %.12s)\n' "$dest" "$state" "$indexed" "$head"
 }
 
+generated=$dest/generated
+check_snapshot() {
+  [[ -d $generated && ! -L $generated && -f $generated/INDEX.md && ! -L $generated/INDEX.md &&
+     -f $generated/manifest.json && ! -L $generated/manifest.json ]] ||
+    fail 'incomplete generated snapshot'
+  local id
+  snapshot=$(jq -ser --arg project "$project" '
+    select(length == 1) | .[0] |
+    select(.schema_version == 1 and .project == $project and (.topics | type == "array" and length >= 3))
+    | select((.topics | length) <= 32 and
+             all(.topics[]; .id | type == "string" and test("^(architecture|features|testing|integrations|decisions|troubleshooting)/[a-z0-9][a-z0-9-]*\\z")))
+    | .commit | strings | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
+  ' "$generated/manifest.json") || fail 'invalid generated manifest'
+  while IFS= read -r id; do
+    [[ ! -L $generated/${id%/*} && ! -L $generated/$id.md &&
+       -f $generated/$id.md && -s $generated/$id.md ]] || fail 'missing or unsafe generated topic'
+  done < <(jq -r '.topics[].id' "$generated/manifest.json")
+}
+
+check_source() {
+  [[ $(git -C "$repo" rev-parse --show-toplevel) == "$repo" ]] || fail 'unexpected checkout root'
+  [[ $(git -C "$repo" rev-parse --verify HEAD) == "$head" ]] || fail 'HEAD changed during generation'
+  git -C "$repo" diff --quiet --no-ext-diff --no-textconv HEAD -- ||
+    fail 'tracked changes detected; generation needs a clean tracked tree'
+}
+
+if [[ $1 == prepare || $1 == generate || $1 == publish ]]; then
+  [[ ! -L $repo/.serena && ! -L $repo/.serena/memories ]] || fail 'unsafe Serena project directory'
+  bash "$0" init "$project"
+  if [[ -e $generated || -L $generated ]]; then
+    check_snapshot
+    [[ $1 != publish ]] || fail 'generated notes already exist'
+    state=current
+    [[ $snapshot == "$head" ]] || state=outdated
+    echo "EXISTING $generated/INDEX.md ($snapshot, $state). No changes made."
+    exit 0
+  fi
+  check_source
+  if [[ $1 == prepare ]]; then
+    printf 'READY project=%s commit=%s notes=%s\n' "$project" "$head" "$dest"
+    exit 0
+  fi
+  if [[ $1 == generate ]]; then
+    command -v codex >/dev/null || fail 'knowledge generation requires Codex'
+    codex exec -C "$repo" "\$knowledge-init $project — use /etc/codex/skills/knowledge-init/SKILL.md for commit $head. Publish the initial documentation. Do not start another Codex process." </dev/null
+    check_snapshot
+    [[ $snapshot == "$head" ]] || fail 'Codex did not publish the requested commit'
+    check_source
+    echo "$generated/INDEX.md"
+    exit 0
+  fi
+
+  stage=$(mktemp -d "$dest/.publish.XXXXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  # Cap untrusted input before parsing. Do not echo model output on errors.
+  head -c 2097153 > "$stage/request"
+  [[ $(wc -c < "$stage/request") -le 2097152 ]] || fail 'input exceeds 2 MiB'
+  jq -es --arg project "$project" --arg head "$head" -f /opt/isolated-agent/knowledge-publish.jq \
+    "$stage/request" > "$stage/data.json" || fail 'invalid documentation payload'
+  jq -r '.topics[].sources[]' "$stage/data.json" | sort -u > "$stage/paths"
+  while IFS= read -r path; do
+    entry=$(git -C "$repo" --literal-pathspecs ls-tree "$head" -- "$path")
+    [[ $entry == "100644 blob "* || $entry == "100755 blob "* ]] &&
+      [[ ${entry#*$'\t'} == "$path" ]] || fail 'source is not a regular tracked file at HEAD'
+  done < "$stage/paths"
+
+  mkdir "$stage/output"
+  jq 'del(.topics[].body)' "$stage/data.json" > "$stage/output/manifest.json"
+  jq -r '"# " + .project + " — " + .commit, "",
+    (.topics[] | "- [" + .title + "](" + .id + ".md) — " + (.tags | join(", ")))' \
+    "$stage/data.json" > "$stage/output/INDEX.md"
+  jq -r '.topics[].id' "$stage/data.json" > "$stage/ids"
+  while IFS= read -r id; do
+    mkdir -p "$stage/output/${id%/*}"
+    jq -er --arg id "$id" '.topics[] | select(.id == $id) |
+      "# " + .title, "", .body, "", "## Sources", "",
+      (.sources[] | "- `" + . + "`"),
+      (if (.symbols|length) > 0 then "", "Symbols: " + (.symbols|join(", ")) else empty end)' \
+      "$stage/data.json" > "$stage/output/$id.md"
+  done < "$stage/ids"
+  check_source
+  mv -T --no-clobber "$stage/output" "$generated"
+  [[ ! -d $stage/output ]] || fail 'another session published first'
+  echo "$generated/INDEX.md"
+  exit 0
+fi
+
 if [[ -e $dest ]]; then
   status
+  if [[ $1 == status && ( -e $generated || -L $generated ) ]]; then
+    check_snapshot
+    state=current
+    [[ $snapshot == "$head" ]] || state=outdated
+    printf 'Documentation: %s (%s/INDEX.md)\n' "$state" "$generated"
+  fi
   exit 0
 fi
 if [[ $1 == status ]]; then
@@ -93,6 +186,8 @@ Source: $repo
 Snapshot: $head
 
 - [Repository inventory](architecture/inventory.md) — guides, builds, entry points and tests.
+
+Generated topics, when available: generated/INDEX.md
 
 ## Topics
 

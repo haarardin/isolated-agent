@@ -121,6 +121,7 @@ help:
 	  'make agent PROJECT=name             Start in one checkout' \
 	  'make lsp-doctor PROJECT=name        Probe one checkout' \
 	  'make knowledge-init [PROJECT=name]    Create project notes from Git HEAD' \
+	  'make knowledge-generate [PROJECT=name]  Run Codex to document one checkout' \
 	  'make knowledge-status [PROJECT=name]  Compare notes with Git HEAD' \
 	  'make memory-info   Show project-scoped persistent volumes (no secrets)' \
 	  'make network-ensure Create or reuse the internal project network' \
@@ -149,11 +150,11 @@ help:
 	  'make reset-example-db Delete only example PostgreSQL data' \
 	  'make reset-state    Force-clean this Compose project and volumes'
 
-.PHONY: projects knowledge-init knowledge-status
+.PHONY: projects knowledge-init knowledge-generate knowledge-status
 projects:
 	@$(COMPOSE) exec -T agent workspace-project list
 
-knowledge-init knowledge-status:
+knowledge-init knowledge-generate knowledge-status:
 	@test "$$AGENT_KNOWLEDGE" = true || { echo "Set AGENT_KNOWLEDGE=true and recreate the agent"; exit 1; }
 	@bash scripts/check-agent-state.sh
 	@$(COMPOSE) exec -T agent knowledge $(@:knowledge-%=%) "$${PROJECT:-.}"
