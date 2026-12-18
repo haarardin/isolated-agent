@@ -50,11 +50,23 @@ class MultiProjectTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SERENA_MULTI_PROJECT": "false"}):
             self.assertIn("--project=/workspace", deps.stdio_command(tool))
         with mock.patch.dict(os.environ, {"SERENA_MULTI_PROJECT": "true"}):
-            tool["integration"]["args"].append("--project=/workspace/other")
-            with self.assertRaises(ValueError):
-                deps.stdio_command(tool)
+            for arg in ("--project=/workspace/other", "--transport=sse", "--context=ide", "/workspace/other"):
+                tool["integration"]["args"].append(arg)
+                with self.subTest(arg=arg), self.assertRaises(ValueError):
+                    deps.stdio_command(tool)
+                tool["integration"]["args"].pop()
             with self.assertRaises(ValueError):
                 deps.generate({})
+
+    def test_probe_needs_bindings_but_startup_does_not(self):
+        with tempfile.TemporaryDirectory() as td:
+            manifest = Path(td) / "bindings.json"
+            manifest.write_text("[]")
+            script = (ROOT / "scripts/tool-lsp-runtime.sh").read_text().replace(
+                "/opt/isolated-agent/tool-lsp.json", str(manifest))
+            for mode, expected in (("probe", 2), ("apply", 0), ("check", 0)):
+                result = subprocess.run(["bash", "-c", script, "runtime", mode], capture_output=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_agent_dispatch(self):
         with mock.patch.dict(os.environ, {"PROJECT": "api", "AGENT_RUNTIME": "codex"}), \
@@ -81,5 +93,7 @@ class MultiProjectTests(unittest.TestCase):
             (root / "fake/.git").mkdir(parents=True)
             self.assertEqual(run("list").stdout.strip(), str(root / "api"))
             self.assertEqual(run("run", "api", "pwd").stdout.strip(), str(root / "api"))
+            (root / "api/.serena").symlink_to(root / "plain")
+            self.assertNotEqual(run("path", "api").returncode, 0)
             for name in ("..", "alias", "plain", "fake", "a/b", "-c", "/tmp"):
                 self.assertNotEqual(run("path", name).returncode, 0)

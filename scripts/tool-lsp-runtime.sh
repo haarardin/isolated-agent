@@ -16,6 +16,11 @@ manifest=/opt/isolated-agent/tool-lsp.json
 [[ -f "$manifest" ]] || { echo "ERROR: tool-lsp.json missing; rebuild Project image" >&2; exit 1; }
 jq -e 'type == "array"' "$manifest" >/dev/null
 
+if [[ $mode == probe ]] && jq -e 'length == 0' "$manifest" >/dev/null; then
+  echo "No LSP bindings to probe. Configure [agent_tools.lsp] and rebuild." >&2
+  exit 2
+fi
+
 while IFS= read -r tool; do
   python_bin="$(jq -r '.python' <<<"$tool")"
   server_bin="$(jq -r '.command' <<<"$tool")"

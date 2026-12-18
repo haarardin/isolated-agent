@@ -103,8 +103,9 @@ make agent PROJECT=api
 ```
 
 `make agent opencode PROJECT=api` works with an enabled OpenCode runtime.
+Use the example's `--option=value` syntax for any extra Serena arguments.
 The selector checks direct Git directories inside the running agent, rejects
-symlinks and starts the client in the requested checkout. Without PROJECT,
+symlinked checkouts, .git, .serena and .serena/memories and starts the client in the requested checkout. Without PROJECT,
 the client still starts at /workspace. The LSP probe requires a name in
 multi-project mode. Existing test and integration recipes still use the
 workspace root. Run project-specific checks from the selected directory.

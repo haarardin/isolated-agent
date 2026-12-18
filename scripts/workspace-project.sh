@@ -6,6 +6,7 @@ workspace=/workspace
 is_project() {
   local LC_ALL=C
   [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && -d $workspace/$1 && ! -L $workspace/$1 &&
+     ! -L $workspace/$1/.serena && ! -L $workspace/$1/.serena/memories &&
      -e $workspace/$1/.git && ! -L $workspace/$1/.git ]] &&
     [[ $(git -C "$workspace/$1" rev-parse --show-toplevel 2>/dev/null) == "$workspace/$1" ]]
 }

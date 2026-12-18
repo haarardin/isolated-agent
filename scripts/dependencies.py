@@ -509,7 +509,10 @@ def stdio_command(tool):
     if (tool.get("state", {}).get("target") != "/root/.serena"
             or PurePosixPath(command).name != "serena"
             or args[:1] != ["start-mcp-server"]
-            or "--transport=stdio" not in args or "--context=codex" not in args
+            or [a for a in args if a.startswith("--transport")] != ["--transport=stdio"]
+            or [a for a in args if a.startswith("--context")] != ["--context=codex"]
+            # A positional argument is a second (deprecated) project selector.
+            or any(not a.startswith("--") or a == "--" for a in args[1:])
             or args.count("--project=/workspace") != 1
             or any(a.startswith("--project") and a != "--project=/workspace" for a in args)):
         err("SERENA_MULTI_PROJECT requires the standard Serena stdio command with --project=/workspace and /root/.serena")
