@@ -21,7 +21,7 @@ def git(repo, *args):
 
 
 def changes(repo, *revisions):
-    raw = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--find-renames",
+    raw = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--ignore-submodules=none",
               "--name-status", "-z", *revisions, "--")
     fields = iter(raw.decode("utf-8").split("\0")[:-1])
     rows = []
@@ -61,6 +61,14 @@ def plan(repo, project, manifest, head):
             "unmapped": [r["path"] for r in rows if not r["topics"]],
             **edits, "untracked_excluded": untracked,
             "state": "dirty" if any(edits.values()) else "current" if base == head else "pending"}
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate JSON field")
+        result[key] = value
+    return result
 
 
 def merge_patch(old, delta, patch):
@@ -114,6 +122,7 @@ def render(stage, current, data, updated, repo):
             original = current / (key + ".md")
             require(not original.parent.is_symlink() and stat.S_ISREG(original.lstat().st_mode),
                     "unsafe preserved topic")
+            require(original.stat().st_size <= 262144, "oversized preserved topic")
             shutil.copy2(original, path)
             continue
         lines = ["# " + topic["title"], "", body, "", "## Sources", ""]
@@ -163,7 +172,7 @@ def main(action, project, checkout, folder, base, head, tmp):
     require(action == "apply" and base != head, "nothing to apply")
     raw = sys.stdin.buffer.read(2097153)
     require(len(raw) <= 2097152, "patch exceeds 2 MiB")
-    patch = json.loads(raw)
+    patch = json.loads(raw, object_pairs_hook=unique_fields)
     data, updated = merge_patch(old, delta, patch)
     stage = Path(tmp)
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -176,7 +185,8 @@ def main(action, project, checkout, folder, base, head, tmp):
         managed.update(t["id"] + ".md" for t in old["topics"])
         for path in current.rglob("*"):
             require(not path.is_symlink() and (path.is_dir() or
-                    (path.is_file() and str(path.relative_to(current)) in managed)),
+                    (path.is_file() and path.stat().st_nlink == 1 and path.stat().st_size <= 4194304
+                     and str(path.relative_to(current)) in managed)),
                     "unexpected file in generated/; move manual notes outside it")
         render(stage, current, data, updated, repo)
         require(not any(tracked_edits(repo).values()) and git(repo, "rev-parse", "HEAD").decode().strip() == head,

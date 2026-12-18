@@ -302,6 +302,23 @@ bash '{self.command}' publish api < '{fixture}'
         return dict(project="api", base=plan["base"], commit=plan["commit"], topics=[],
                     remove=[], unchanged={}, review="Reviewed changed code and calls")
 
+    def test_orphan_branch_cannot_reuse_snapshot(self):
+        git, _, _ = self.update_fixture()
+        git("checkout", "--orphan", "other")
+        git("commit", "-m", "unrelated")
+        for args in (("plan", "api"), ("context", "api", "startup"), ("update", "api")):
+            self.cli(*args, ok=False)
+
+    def test_duplicate_patch_and_hardlinked_page_rejected(self):
+        git, _, folder = self.update_fixture()
+        git("commit", "--allow-empty", "-m", "empty")
+        patch = json.dumps(self.update_patch())
+        self.cli("apply", "api", data='{"remove":["features/startup"],' + patch[1:], ok=False)
+        page = folder / "features/startup.md"
+        os.link(page, self.root / "other")
+        self.cli("update", "api", ok=False)
+        self.assertEqual(json.loads(self.cli("plan", "api"))["state"], "pending")
+
     def test_plan_and_refresh_only_affected_topics(self):
         git, repo, folder = self.update_fixture()
         self.assertIn("Already current", self.cli("update", "api"))

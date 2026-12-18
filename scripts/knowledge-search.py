@@ -1,5 +1,6 @@
 """Rank one project's indexed topics. Read page bodies only for selected excerpts."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -161,6 +162,12 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        # Keep the selected manifest and its page bodies in one generation.
+        lock = os.open(sys.argv[1], os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            main()
+        finally:
+            os.close(lock)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         sys.exit(f"knowledge lookup failed: {exc}")

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Inside the agent. Only generate launches Codex. Init remains a filenames-only operation.
+# Inside the agent. Only generate and update launch Codex. Init remains a filenames-only operation.
 set -euo pipefail
 umask 077
-export LC_ALL=C
+export LC_ALL=C GIT_NO_LAZY_FETCH=1
 workspace=/workspace
 storage=/knowledge
 
@@ -68,8 +68,8 @@ check_snapshot() {
 check_source() {
   [[ $(git -C "$repo" rev-parse --show-toplevel) == "$repo" ]] || fail 'unexpected checkout root'
   [[ $(git -C "$repo" rev-parse --verify HEAD) == "$head" ]] || fail 'HEAD changed during generation'
-  git -C "$repo" diff --cached --quiet --no-ext-diff --no-textconv "$head" -- &&
-    git -C "$repo" diff --quiet --no-ext-diff --no-textconv -- ||
+  git -C "$repo" diff --ignore-submodules=none --cached --quiet --no-ext-diff --no-textconv "$head" -- &&
+    git -C "$repo" diff --ignore-submodules=none --quiet --no-ext-diff --no-textconv -- ||
     fail 'tracked changes detected; generation needs a clean tracked tree'
 }
 
@@ -116,7 +116,7 @@ if [[ $1 == plan || $1 == update || $1 == apply ]]; then
   check_snapshot
   command -v python3 >/dev/null || fail 'rebuild the Project image with AGENT_KNOWLEDGE=true'
   if [[ $1 == update && $snapshot != "$head" ]] &&
-     git -C "$repo" diff --quiet --no-ext-diff --no-textconv "$snapshot" "$head" --; then
+     git -C "$repo" diff --ignore-submodules=none --quiet --no-ext-diff --no-textconv "$snapshot" "$head" --; then
     # Empty commits or a sequence of changes that fully cancel out.
     jq -nc --arg project "$project" --arg base "$snapshot" --arg commit "$head" \
       '{project:$project,base:$base,commit:$commit,topics:[],remove:[],unchanged:{},review:"Identical Git trees"}' |
@@ -144,12 +144,12 @@ if [[ $1 == search || $1 == context ]]; then
   snapshot=
   if [[ -e $generated || -L $generated ]]; then
     check_snapshot
-    GIT_NO_LAZY_FETCH=1 git -C "$repo" cat-file -e "$snapshot^{commit}" 2>/dev/null ||
-      fail 'unknown documentation commit; verify checkout identity and history'
+    git -C "$repo" merge-base "$snapshot" "$head" >/dev/null 2>&1 ||
+      fail 'missing or unrelated documentation commit; verify checkout identity and history'
   fi
   dirty=clean
-  git -C "$repo" diff --cached --quiet --no-ext-diff --no-textconv "$head" -- &&
-    git -C "$repo" diff --quiet --no-ext-diff --no-textconv -- || dirty=dirty
+  git -C "$repo" diff --ignore-submodules=none --cached --quiet --no-ext-diff --no-textconv "$head" -- &&
+    git -C "$repo" diff --ignore-submodules=none --quiet --no-ext-diff --no-textconv -- || dirty=dirty
   command -v python3 >/dev/null || fail 'rebuild the Project image with AGENT_KNOWLEDGE=true'
   exec python3 -I -B /opt/isolated-agent/knowledge-search.py "$dest" "$head" "$snapshot" "$dirty" "$1" "${@:3}"
 fi
