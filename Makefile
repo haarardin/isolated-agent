@@ -117,6 +117,8 @@ help:
 	  'make network-check Test rootless network isolation' \
 	  'make network-info  Inspect assigned project network' \
 	  'make git-credential / git-credential-remove   Manage one HTTPS token on the host' \
+	  'make knowledge-init [PROJECT=name]    Create project notes from Git HEAD' \
+	  'make knowledge-status [PROJECT=name]  Compare notes with Git HEAD' \
 	  'make memory-info   Show project-scoped persistent volumes (no secrets)' \
 	  'make network-ensure Create or reuse the internal project network' \
 	  'make migrate-network CONFIRM=YES   Migrate old network' \
@@ -143,6 +145,12 @@ help:
 	  'make clean          Force-clean this Compose project, keep volumes' \
 	  'make reset-example-db Delete only example PostgreSQL data' \
 	  'make reset-state    Force-clean this Compose project and volumes'
+
+.PHONY: knowledge-init knowledge-status
+knowledge-init knowledge-status:
+	@test "$$AGENT_KNOWLEDGE" = true || { echo "Set AGENT_KNOWLEDGE=true and recreate the agent"; exit 1; }
+	@bash scripts/check-agent-state.sh
+	@$(COMPOSE) exec -T agent knowledge $(@:knowledge-%=%) "$${PROJECT:-.}"
 
 .PHONY: git-credential git-credential-remove
 git-credential git-credential-remove:

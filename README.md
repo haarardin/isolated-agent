@@ -390,6 +390,55 @@ Use `git -C /workspace/api status` for a specific checkout. Set commit
 author information locally per checkout as needed. Avoid concurrent edits
 to the same checkout from the terminal and phone.
 
+## Optional project knowledge
+
+Set `AGENT_KNOWLEDGE=true` in the host checkout's `.env`. This works
+independently of Git credentials and Serena. For an existing installation,
+finish active sessions and run the following once to install the new CLI
+and apply the mount:
+
+```bash
+make build-project
+make recreate-agent
+make up
+```
+
+For a new installation use the usual build and startup steps. With the
+agent running, initialize each checkout from the host:
+
+```bash
+make knowledge-init PROJECT=api
+make knowledge-status PROJECT=api
+```
+
+From Android ask Codex to run `knowledge init api` or `knowledge status api`
+inside the agent. The same commands work in `make shell`. For a single
+Git checkout directly at `/workspace`, omit the project argument in both
+interfaces. Otherwise use a direct child directory starting with a letter
+or digit and containing only ASCII letters, digits, dots, underscores or
+hyphens. The checkout needs at least one commit.
+
+The host directory `./volumes/knowledge/<project-key>/` is mounted read-write
+only in the agent at `/knowledge`. Each checkout gets its own directory
+(`api/` in this example, `_root/` for a single checkout). All processes
+inside this agent can access all notes. Keep secrets out of them. Use
+stable checkout names because replacing a directory reuses its notes.
+
+- `INDEX.md` links to the inventory and provides space for topic links.
+- `architecture/inventory.md` lists guides, build files, possible entry
+  points and test locations inferred from committed paths.
+- `manifest.json` holds the snapshot commit and machine-readable inventory.
+- `features/`, `integrations/`, `decisions/`, `troubleshooting/` and
+  `testing/` are ready for project-specific notes.
+
+Initialization uses Git filenames only, without a model call, source text
+or remote URLs. It skips common dependency/build directories and paths with
+unsupported characters in the listings. It never rewrites existing notes.
+Status compares the inventory commit with HEAD only. It ignores uncommitted
+edits and does not check the accuracy of technical notes. A changed HEAD
+reports `outdated`. Semantic analysis and incremental updates are separate
+future steps. Disabling the mount and recreating the agent retains host data.
+
 ## Start Codex Remote Control from Android
 
 For a complete step-by-step setup, **start here**:

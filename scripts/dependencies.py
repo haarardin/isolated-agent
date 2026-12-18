@@ -394,20 +394,28 @@ GIT_CONFIG = r"""[credential]
 """
 
 
-def git_directory():
-    flag = os.environ.get("AGENT_GIT_CREDENTIALS", "false")
+def workspace_volume(setting, name):
+    flag = os.environ.get(setting, "false")
     if flag == "false":
         return None
     if flag != "true":
-        err("AGENT_GIT_CREDENTIALS must be true or false")
+        err(setting + " must be true or false")
     project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
     workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
     key = hashlib.sha256((project + "\0" + str(workspace)).encode()).hexdigest()[:24]
-    base = ROOT / "volumes" / "git"
+    base = ROOT / "volumes" / name
     directory = base / key
     if directory.resolve() != directory or workspace.is_relative_to(base) or base.is_relative_to(workspace):
-        err("Git credentials require a separate, non-symlink directory outside PROJECT_DIR")
+        err(setting + " requires a separate, non-symlink directory outside PROJECT_DIR")
     return directory
+
+
+def git_directory():
+    return workspace_volume("AGENT_GIT_CREDENTIALS", "git")
+
+
+def knowledge_directory():
+    return workspace_volume("AGENT_KNOWLEDGE", "knowledge")
 
 
 def prepare_git(directory):
@@ -429,6 +437,11 @@ def prepare_git(directory):
 
 
 def prepare_tool_state(data):
+    knowledge = knowledge_directory()
+    if knowledge:
+        knowledge.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if knowledge.stat().st_uid != os.getuid() or knowledge.stat().st_mode & 0o077:
+            err("Knowledge directory must be private and owned by the current user")
     directory = git_directory()
     if directory:
         prepare_git(directory)
@@ -489,7 +502,8 @@ def generate(data, folder=OUT):
                     if t.get("state") and (t.get("placement", "embedded") == "embedded")
                     and t["id"] != "codex"]
     git_dir = git_directory()
-    if agent_enabled(data, "codex") or agent_states or git_dir:
+    knowledge = knowledge_directory()
+    if agent_enabled(data, "codex") or agent_states or git_dir or knowledge:
         compose += ["  agent:", "    volumes:"]
         if agent_enabled(data, "codex"):
             compose += ["      - type: ${CODEX_STATE_MOUNT_TYPE:-bind}",
@@ -505,6 +519,11 @@ def generate(data, folder=OUT):
     if agent_enabled(data, "opencode"):
         compose.append("      - " + json.dumps(
             str(opencode_user_config()) + ":/opt/isolated-agent/opencode-user.jsonc:ro"))
+    if knowledge:
+        compose += ["      - type: bind",
+                    "        source: " + json.dumps(str(knowledge)),
+                    "        target: /knowledge",
+                    "        read_only: false"]
     if git_dir:
         compose += ["      - type: bind",
                     "        source: " + json.dumps(str(git_dir)),

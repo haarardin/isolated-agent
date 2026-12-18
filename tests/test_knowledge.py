@@ -1,0 +1,106 @@
+"""Exercise the in-container CLI against real Git trees in a temporary workspace."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("deps", ROOT / "scripts/dependencies.py")
+deps = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deps)
+
+
+class KnowledgeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+        self.storage = self.root / "knowledge"
+        self.storage.mkdir()
+        self.command = self.root / "knowledge.sh"
+        script = (ROOT / "scripts/knowledge.sh").read_text()
+        self.command.write_text(script.replace("workspace=/workspace", f'workspace="{self.workspace}"')
+                                .replace("storage=/knowledge", f'storage="{self.storage}"'))
+
+    def cli(self, *args, ok=True):
+        result = subprocess.run(["bash", self.command, *args], text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+        return result.stdout
+
+    def repo(self, name):
+        repo = self.workspace / name
+        repo.mkdir(exist_ok=True)
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=t@example.org",
+                            "-c", "commit.gpgsign=false", *args], cwd=repo, check=True,
+                           capture_output=True)
+        git("init")
+        for path in ("README.md", "go.mod", "cmd/api/main.go", "pkg/api_test.go",
+                     "vendor/external/main.go", "bad\nname/main.go"):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text("do not copy contents")
+        git("add", ".")
+        git("commit", "-m", "initial")
+        return git
+
+    def test_inventory_and_repeated_init(self):
+        git = self.repo("api")
+        self.assertIn("Not initialized", self.cli("status", "api"))
+        self.assertFalse((self.storage / "api").exists())
+        self.assertIn("current", self.cli("init", "api"))
+        folder = self.storage / "api"
+        manifest = json.loads((folder / "manifest.json").read_text())
+        self.assertEqual(manifest["entry_candidates"], ["cmd/api/main.go"])
+        self.assertEqual(manifest["test_locations"], ["pkg"])
+        notes = (folder / "architecture/inventory.md").read_text()
+        self.assertIn("go.mod", notes)
+        self.assertNotIn("do not copy", notes)
+        (folder / "INDEX.md").write_text("manual notes")
+        git("commit", "--allow-empty", "-m", "next")
+        self.assertIn("outdated", self.cli("status", "api"))
+        self.assertIn("outdated", self.cli("init", "api"))
+        self.assertEqual((folder / "INDEX.md").read_text(), "manual notes")
+        self.assertEqual(json.loads((folder / "manifest.json").read_text()), manifest)
+
+    def test_single_checkout_and_boundaries(self):
+        self.repo(".")
+        self.cli("init")
+        self.assertTrue((self.storage / "_root/INDEX.md").is_file())
+        for name in ("..", "../outside", "child/sub", "_root", "/tmp", "missing"):
+            self.cli("init", name, ok=False)
+        (self.workspace / "alias").symlink_to(self.workspace)
+        self.cli("init", "alias", ok=False)
+        self.repo("api")
+        (self.storage / "api").symlink_to(self.workspace)
+        self.cli("init", "api", ok=False)
+        self.assertFalse((self.workspace / "INDEX.md").exists())
+
+    def test_overlay(self):
+        with mock.patch.object(deps, "ROOT", self.root), mock.patch.dict(os.environ, {
+            "PROJECT_DIR": "workspace", "AGENT_KNOWLEDGE": "false",
+            "COMPOSE_PROJECT_NAME": "test", "AGENT_GIT_CREDENTIALS": "false",
+        }):
+            def overlay():
+                deps.generate({}, self.root)
+                return (self.root / "compose.tools.yaml").read_text()
+            self.assertNotIn("/knowledge", overlay())
+            os.environ["AGENT_KNOWLEDGE"] = "true"
+            deps.prepare_tool_state({})
+            folder = deps.knowledge_directory()
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+            self.assertIn(str(folder), overlay())
+            os.environ["AGENT_GIT_CREDENTIALS"] = "true"
+            combined = overlay()
+            self.assertIn("target: /knowledge\n        read_only: false", combined)
+            self.assertIn("target: /root/.config/git\n        read_only: true", combined)
+            os.environ["PROJECT_DIR"] = "another"
+            self.assertNotEqual(deps.knowledge_directory(), folder)
+            os.environ["PROJECT_DIR"] = "."
+            with self.assertRaises(ValueError):
+                deps.knowledge_directory()
