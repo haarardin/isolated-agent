@@ -50,6 +50,8 @@ COPY .generated/codex-mcp.toml /opt/isolated-agent/codex-mcp.toml
 COPY .generated/opencode-mcp.json /etc/opencode/opencode.json
 COPY scripts/serena-session.py /opt/isolated-agent/serena-session.py
 COPY --chmod=0755 scripts/workspace-project.sh /usr/local/bin/workspace-project
+COPY skills/knowledge-update/ /etc/codex/skills/knowledge-update/
+COPY scripts/knowledge-update.py /opt/isolated-agent/knowledge-update.py
 COPY skills/knowledge-init/ /etc/codex/skills/knowledge-init/
 COPY scripts/knowledge-search.py /opt/isolated-agent/knowledge-search.py
 COPY scripts/knowledge-publish.jq /opt/isolated-agent/knowledge-publish.jq

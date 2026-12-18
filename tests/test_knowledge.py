@@ -29,6 +29,8 @@ class KnowledgeTests(unittest.TestCase):
                                 str(ROOT / "scripts/knowledge-publish.jq"))
         script = script.replace("/opt/isolated-agent/knowledge-search.py",
                                 str(ROOT / "scripts/knowledge-search.py"))
+        script = script.replace("/opt/isolated-agent/knowledge-update.py",
+                                str(ROOT / "scripts/knowledge-update.py"))
         self.command.write_text(script.replace("workspace=/workspace", f'workspace="{self.workspace}"')
                                 .replace("storage=/knowledge", f'storage="{self.storage}"'))
 
@@ -98,10 +100,10 @@ class KnowledgeTests(unittest.TestCase):
         self.cli("init", "api", ok=False)
         self.assertFalse((self.workspace / "INDEX.md").exists())
 
-    def payload(self):
-        repo = self.workspace / "api"
+    def payload(self, project="api"):
+        repo = self.workspace / project
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
-        return dict(project="api", commit=sha, topics=[
+        return dict(project=project, commit=sha, topics=[
             dict(id=topic, title=topic.split("/")[1], tags=["startup", "запуск"],
                  sources=[source], symbols=["main"] if topic.startswith("features") else [],
                  body="Verified documentation\n\nSecond paragraph.")
@@ -287,6 +289,155 @@ bash '{self.command}' publish api < '{fixture}'
         data["commit"] = "0" * 40
         path.write_text(json.dumps(data))
         self.cli("search", "api", "watchdog", ok=False)
+
+    def update_fixture(self):
+        git = self.repo("api")
+        payload = self.payload()
+        payload["topics"][2]["symbols"] = ["main"]
+        self.cli("publish", "api", data=json.dumps(payload))
+        return git, self.workspace / "api", self.storage / "api/generated"
+
+    def update_patch(self):
+        plan = json.loads(self.cli("plan", "api"))
+        return dict(project="api", base=plan["base"], commit=plan["commit"], topics=[],
+                    remove=[], unchanged={}, review="Reviewed changed code and calls")
+
+    def test_plan_and_refresh_only_affected_topics(self):
+        git, repo, folder = self.update_fixture()
+        self.assertIn("Already current", self.cli("update", "api"))
+        manual = folder.parent / "features/local.md"
+        manual.write_text("manual")
+        preserved = folder / "testing/strategy.md"
+        before = (preserved.read_bytes(), preserved.stat().st_mtime_ns)
+        git("mv", "cmd/api/main.go", "cmd/api/start.go")
+        (repo / "new.go").write_text("new file")
+        git("add", "new.go")
+        git("commit", "-m", "rename and add")
+        plan = json.loads(self.cli("plan", "api"))
+        self.assertEqual(plan["affected"], ["features/startup"])
+        self.assertEqual(plan["related_by_symbol"], ["testing/strategy"])
+        self.assertEqual(plan["unmapped"], ["new.go"])
+        self.assertIn("cmd/api/main.go", [r.get("previous") for r in plan["changes"]])
+        patch = self.update_patch()
+        changed = self.payload()["topics"][1]
+        changed.update(sources=["cmd/api/start.go"], body="Updated start", tags=["bootstrap"])
+        patch["topics"] = [changed]
+        self.assertIn("2 preserved", self.cli("apply", "api", data=json.dumps(patch)))
+        self.assertEqual(before, (preserved.read_bytes(), preserved.stat().st_mtime_ns))
+        self.assertEqual(manual.read_text(), "manual")
+        self.assertIn("Updated start", self.cli("context", "api", "bootstrap"))
+        self.assertIn("cmd/api/start.go", (folder / "features/startup.md").read_text())
+        self.assertNotIn("cmd/api/main.go", (folder / "inventory/architecture/inventory.md").read_text())
+        self.assertEqual(json.loads((folder / "inventory/manifest.json").read_text())["inventory_commit"],
+                         plan["commit"])
+        self.assertIn("Inventory: current", self.cli("status", "api"))
+        self.assertIn("Documentation: current", self.cli("status", "api"))
+        self.cli("apply", "api", data=json.dumps(patch), ok=False)
+        self.assertFalse(list(folder.parent.glob(".update.*")))
+
+    def test_deleted_sources_and_rejected_patches_preserve_snapshot(self):
+        git, repo, folder = self.update_fixture()
+        git("rm", "cmd/api/main.go")
+        git("commit", "-m", "deleted")
+        patch = self.update_patch()
+        original = (folder / "manifest.json").read_bytes()
+        for change in ({}, {"base": "bad"}, {"commit": "bad"}, {"project": "other"},
+                       {"unchanged": {"features/startup": "no change"}},
+                       {"remove": ["features/startup"]}, {"topics": [{"id": "../unsafe"}]}):
+            self.cli("apply", "api", data=json.dumps(dict(patch, **change)), ok=False)
+            self.assertEqual((folder / "manifest.json").read_bytes(), original)
+            self.assertFalse(list(folder.parent.glob(".update.*")))
+        topic = self.payload()["topics"][1]
+        topic.update(id="features/replacement", sources=["go.mod"])
+        patch.update(remove=["features/startup"], topics=[topic])
+        self.cli("apply", "api", data=json.dumps(patch))
+        self.assertFalse((folder / "features/startup.md").exists())
+        self.assertTrue((folder / "features/replacement.md").is_file())
+
+    def test_dirty_and_pending_changes(self):
+        git, repo, folder = self.update_fixture()
+        (repo / "go.mod").write_text("staged")
+        git("add", "go.mod")
+        (repo / "README.md").write_text("unstaged")
+        (repo / "other.go").write_text("untracked")
+        plan = json.loads(self.cli("plan", "api"))
+        self.assertEqual(plan["state"], "dirty")
+        self.assertEqual(plan["untracked_excluded"], ["other.go"])
+        self.assertEqual(plan["staged"][0]["path"], "go.mod")
+        self.assertEqual(plan["staged"][0]["topics"], ["architecture/overview"])
+        self.assertEqual(plan["unstaged"][0]["path"], "README.md")
+        self.cli("update", "api", ok=False)
+        git("commit", "-am", "changes")
+        patch = self.update_patch()
+        patch["unchanged"] = {"architecture/overview": "No behavior change"}
+        git("commit", "--allow-empty", "-m", "moved")
+        self.cli("apply", "api", data=json.dumps(patch), ok=False)
+        patch["commit"] = self.payload()["commit"]
+        self.cli("apply", "api", data=json.dumps(patch))
+        self.assertEqual(json.loads(self.cli("plan", "api"))["state"], "current")
+
+    def test_empty_diff_advances_without_codex_and_protects_unknown_notes(self):
+        git, repo, folder = self.update_fixture()
+        git("commit", "--allow-empty", "-m", "empty")
+        local = folder / "extra.md"
+        local.write_text("manual")
+        self.cli("update", "api", ok=False)
+        self.assertEqual(local.read_text(), "manual")
+        local.unlink()
+        self.assertIn("3 preserved", self.cli("update", "api"))
+        self.assertIn("Already current", self.cli("update", "api"))
+
+    def test_update_dispatch_checks_codex_publication(self):
+        git, repo, folder = self.update_fixture()
+        (repo / "go.mod").write_text("new module")
+        git("commit", "-am", "change")
+        fake = self.root / "codex"
+        fake.write_text("#!/bin/bash\nexit 0\n")
+        fake.chmod(0o700)
+        with mock.patch.dict(os.environ, {"PATH": str(self.root) + ":" + os.environ["PATH"]}):
+            self.cli("update", "api", ok=False)
+            patch = self.update_patch()
+            patch["topics"] = [self.payload()["topics"][0]]
+            fixture = self.root / "patch.json"
+            fixture.write_text(json.dumps(patch))
+            fake.write_text(f"""#!/bin/bash
+set -eu
+[[ $1 == exec && $2 == -C && $3 == '{repo}' && $4 == '$knowledge-update api '* ]]
+bash '{self.command}' apply api < '{fixture}'
+""")
+            self.cli("update", "api")
+            self.assertIn("Already current", self.cli("update", "api"))
+
+    def test_second_update_and_single_checkout(self):
+        git = self.repo(".")
+        data = self.payload(".")
+        self.cli("publish", data=json.dumps(data))
+        for value in ("second", "third"):
+            (self.workspace / "cmd/api/main.go").write_text(value)
+            git("commit", "-am", value)
+            delta = json.loads(self.cli("plan"))
+            self.assertEqual(delta["base"], data["commit"])
+            data = self.payload(".")
+            topic = data["topics"][1]
+            topic["body"] = value
+            patch = dict(project=".", base=delta["base"], commit=data["commit"],
+                         topics=[topic], remove=[], unchanged={}, review="Startup changed")
+            self.cli("apply", data=json.dumps(patch))
+            self.assertIn(value, self.cli("context", ".", "main"))
+            self.assertEqual(json.loads(self.cli("plan"))["state"], "current")
+
+    def test_concurrent_apply_has_one_winner(self):
+        from concurrent.futures import ThreadPoolExecutor
+        git, repo, folder = self.update_fixture()
+        (repo / "README.md").write_text("change")
+        git("commit", "-am", "new readme")
+        request = json.dumps(self.update_patch())
+        def attempt(_):
+            return subprocess.run(["bash", self.command, "apply", "api"], input=request,
+                                  text=True, capture_output=True).returncode
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(attempt, range(2))), [0, 1])
+        self.assertIn("Documentation: current", self.cli("status", "api"))
 
     def test_overlay(self):
         with mock.patch.object(deps, "ROOT", self.root), mock.patch.dict(os.environ, {

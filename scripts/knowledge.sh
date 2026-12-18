@@ -9,8 +9,8 @@ storage=/knowledge
 fail() { printf 'knowledge: %s\n' "$*" >&2; exit 1; }
 case ${1:-} in
   search|context) [[ $# -ge 3 ]] || fail 'usage: knowledge {search|context} PROJECT "query" [--limit N] [--chars N]' ;;
-  init|status|prepare|generate|publish) [[ $# -le 2 ]] || fail 'expected at most one project' ;;
-  *) fail 'usage: knowledge {init|status|prepare|generate|publish|search|context} ...' ;;
+  init|status|prepare|generate|publish|plan|update|apply) [[ $# -le 2 ]] || fail 'expected at most one project' ;;
+  *) fail 'usage: knowledge {init|status|prepare|generate|publish|search|context|plan|update|apply} ...' ;;
 esac
 project=${2:-.}
 if [[ $project == . ]]; then
@@ -29,10 +29,15 @@ dest=$storage/$name
 head=$(git -C "$repo" rev-parse --verify 'HEAD^{commit}') || fail 'commit the project first'
 
 status() {
-  local manifest=$dest/manifest.json indexed state
+  local inventory=$dest indexed state
+  if [[ -d $dest/generated/inventory ]]; then
+    [[ ! -L $dest/generated && ! -L $dest/generated/inventory ]] || fail 'unsafe inventory'
+    inventory=$dest/generated/inventory
+  fi
+  local manifest=$inventory/manifest.json
   [[ -f $manifest && ! -L $manifest && -f $dest/INDEX.md && ! -L $dest/INDEX.md &&
-     ! -L $dest/architecture && -f $dest/architecture/inventory.md &&
-     ! -L $dest/architecture/inventory.md ]] ||
+     ! -L $inventory/architecture && -f $inventory/architecture/inventory.md &&
+     ! -L $inventory/architecture/inventory.md ]] ||
     fail 'incomplete project notes; inspect the directory before continuing'
   indexed=$(jq -ser --arg project "$project" '
     select(length == 1) | .[0] |
@@ -67,6 +72,71 @@ check_source() {
     git -C "$repo" diff --quiet --no-ext-diff --no-textconv -- ||
     fail 'tracked changes detected; generation needs a clean tracked tree'
 }
+
+write_inventory() {
+  local stage=$1
+  mkdir -p "$stage/architecture"
+  git -C "$repo" ls-tree -rz --name-only "$head" |
+    jq -Rs --arg project "$project" --arg commit "$head" '
+      split("\u0000") | map(select(length > 0)) as $all
+      | [$all[] | select(test("^[a-zA-Z0-9_./+@ -]+$"))
+         | select(test("(^|/)(vendor|node_modules|dist|build|third_party)/") | not)] as $paths
+      | {schema_version: 1, project: $project, inventory_commit: $commit,
+         tracked_files: ($all|length), documents: {},
+         directories: ([$paths[] | select(contains("/")) | split("/")[0]] | unique),
+         guides: [$paths[] | select(test("(^|/)(README([.]md)?|AGENTS[.]md|CONTRIBUTING[.]md)$";"i"))],
+         build_files: [$paths[] | select(test("(^|/)(go[.](mod|work)|Makefile|Cargo[.]toml|pyproject[.]toml|package[.]json|Containerfile|Dockerfile|compose[.]ya?ml)$"))],
+         entry_candidates: [$paths[] | select(test("(^|/)(main[.](go|rs|py)|__main__[.]py|manage[.]py)$"))],
+         test_locations: ([$paths[] | select(test("(_test[.]go$|(^|/)tests?/|(^|/)test_.*[.]py$)"))
+                           | split("/") | .[:-1] | join("/") | if . == "" then "." else . end] | unique)}
+    ' > "$stage/manifest.json"
+
+  jq -r '
+    def section($heading; $items):
+      "","## " + $heading, "",
+      (if ($items|length)==0 then "No matches."
+       else ($items[:30][] | "- `" + . + "`"),
+            (if ($items|length)>30 then "More entries in manifest.json." else empty end)
+       end);
+    "# Repository inventory", "",
+    "Git snapshot `" + .inventory_commit + "` (" + (.tracked_files|tostring) + " tracked files).",
+    "Paths are hints from filenames. Verify behavior in the source.",
+    section("Top-level directories"; .directories),
+    section("Guides"; .guides),
+    section("Build and dependency files"; .build_files),
+    section("Possible entry points"; .entry_candidates),
+    section("Test directories"; .test_locations)
+  ' "$stage/manifest.json" > "$stage/architecture/inventory.md"
+}
+
+if [[ $1 == plan || $1 == update || $1 == apply ]]; then
+  [[ -d $generated ]] || fail 'generate documentation first with $knowledge-init'
+  [[ ! -L $repo/.serena && ! -L $repo/.serena/memories ]] || fail 'unsafe Serena project directory'
+  status >/dev/null
+  check_snapshot
+  command -v python3 >/dev/null || fail 'rebuild the Project image with AGENT_KNOWLEDGE=true'
+  if [[ $1 == update && $snapshot != "$head" ]] &&
+     git -C "$repo" diff --quiet --no-ext-diff --no-textconv "$snapshot" "$head" --; then
+    # Empty commits or a sequence of changes that fully cancel out.
+    jq -nc --arg project "$project" --arg base "$snapshot" --arg commit "$head" \
+      '{project:$project,base:$base,commit:$commit,topics:[],remove:[],unchanged:{},review:"Identical Git trees"}' |
+      bash "$0" apply "$project"
+    exit 0
+  fi
+  stage=
+  if [[ $1 == apply ]]; then
+    check_source
+    stage=$(mktemp -d "$dest/.update.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    write_inventory "$stage/inventory"
+  fi
+  python3 -I -B /opt/isolated-agent/knowledge-update.py "$1" "$project" "$repo" "$dest" "$snapshot" "$head" "$stage"
+  if [[ $1 == update ]]; then
+    check_snapshot
+    [[ $snapshot == "$head" ]] || fail 'documentation was not updated'
+  fi
+  exit 0
+fi
 
 if [[ $1 == search || $1 == context ]]; then
   [[ -d $dest ]] || fail 'no notes initialized for this project'
@@ -164,37 +234,7 @@ fi
 stage=$(mktemp -d "$storage/.init.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage"/{architecture,features,integrations,decisions,troubleshooting,testing}
-git -C "$repo" ls-tree -rz --name-only "$head" |
-  jq -Rs --arg project "$project" --arg commit "$head" '
-    split("\u0000") | map(select(length > 0)) as $all
-    | [$all[] | select(test("^[a-zA-Z0-9_./+@ -]+$"))
-       | select(test("(^|/)(vendor|node_modules|dist|build|third_party)/") | not)] as $paths
-    | {schema_version: 1, project: $project, inventory_commit: $commit,
-       tracked_files: ($all|length), documents: {},
-       directories: ([$paths[] | select(contains("/")) | split("/")[0]] | unique),
-       guides: [$paths[] | select(test("(^|/)(README([.]md)?|AGENTS[.]md|CONTRIBUTING[.]md)$";"i"))],
-       build_files: [$paths[] | select(test("(^|/)(go[.](mod|work)|Makefile|Cargo[.]toml|pyproject[.]toml|package[.]json|Containerfile|Dockerfile|compose[.]ya?ml)$"))],
-       entry_candidates: [$paths[] | select(test("(^|/)(main[.](go|rs|py)|__main__[.]py|manage[.]py)$"))],
-       test_locations: ([$paths[] | select(test("(_test[.]go$|(^|/)tests?/|(^|/)test_.*[.]py$)"))
-                         | split("/") | .[:-1] | join("/") | if . == "" then "." else . end] | unique)}
-  ' > "$stage/manifest.json"
-
-jq -r '
-  def section($heading; $items):
-    "","## " + $heading, "",
-    (if ($items|length)==0 then "No matches."
-     else ($items[:30][] | "- `" + . + "`"),
-          (if ($items|length)>30 then "More entries in manifest.json." else empty end)
-     end);
-  "# Repository inventory", "",
-  "Git snapshot `" + .inventory_commit + "` (" + (.tracked_files|tostring) + " tracked files).",
-  "Paths are hints from filenames. Verify behavior in the source.",
-  section("Top-level directories"; .directories),
-  section("Guides"; .guides),
-  section("Build and dependency files"; .build_files),
-  section("Possible entry points"; .entry_candidates),
-  section("Test directories"; .test_locations)
-' "$stage/manifest.json" > "$stage/architecture/inventory.md"
+write_inventory "$stage"
 
 cat > "$stage/INDEX.md" <<INDEX
 # $name

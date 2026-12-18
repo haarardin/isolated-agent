@@ -122,6 +122,8 @@ help:
 	  'make lsp-doctor PROJECT=name        Probe one checkout' \
 	  'make knowledge-init [PROJECT=name]    Create project notes from Git HEAD' \
 	  'make knowledge-generate [PROJECT=name]  Run Codex to document one checkout' \
+	  'make knowledge-plan [PROJECT=name]    Preview affected topics without Codex' \
+	  'make knowledge-update [PROJECT=name]  Review and refresh affected topics' \
 	  'make knowledge-search PROJECT=api QUERY=term   Rank project notes' \
 	  'make knowledge-context PROJECT=api QUERY=term  Show matching excerpts' \
 	  'make knowledge-status [PROJECT=name]  Compare notes with Git HEAD' \
@@ -152,7 +154,7 @@ help:
 	  'make reset-example-db Delete only example PostgreSQL data' \
 	  'make reset-state    Force-clean this Compose project and volumes'
 
-.PHONY: projects knowledge-init knowledge-generate knowledge-status
+.PHONY: projects knowledge-init knowledge-generate knowledge-status knowledge-plan knowledge-update
 projects:
 	@$(COMPOSE) exec -T agent workspace-project list
 
@@ -166,7 +168,7 @@ knowledge-search knowledge-context:
 	@bash scripts/check-agent-state.sh
 	@$(COMPOSE) exec -T agent knowledge $(@:knowledge-%=%) "$${PROJECT:-.}" "$$QUERY" --limit "$${LIMIT:-3}" --chars "$${CHARS:-3200}"
 
-knowledge-init knowledge-generate knowledge-status:
+knowledge-init knowledge-generate knowledge-status knowledge-plan knowledge-update:
 	@test "$$AGENT_KNOWLEDGE" = true || { echo "Set AGENT_KNOWLEDGE=true and recreate the agent"; exit 1; }
 	@bash scripts/check-agent-state.sh
 	@$(COMPOSE) exec -T agent knowledge $(@:knowledge-%=%) "$${PROJECT:-.}"

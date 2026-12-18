@@ -482,7 +482,51 @@ publication can be retried. Avoid starting simultaneous runs for one checkout.
 `make knowledge-status PROJECT=api` reports inventory and documentation
 separately. A changed HEAD reports `outdated`. Status ignores uncommitted
 edits. Generation rejects tracked changes and only accepts committed source
-references. Incremental refresh is a later step.
+references.
+
+### Refresh only affected documentation
+
+After the first generation, commit the changes you want documented. Use
+the following commands in the isolated-agent checkout on the host.
+
+```bash
+make knowledge-plan PROJECT=api
+make knowledge-update PROJECT=api
+make knowledge-status PROJECT=api
+```
+
+The plan is optional and local. Inside the agent use `knowledge plan api`.
+For Android, send `$knowledge-update api` to Codex for an explicit update
+in the current conversation. For a single repository at /workspace use
+`$knowledge-update .` or omit PROJECT from the host commands.
+
+The plan compares the last documentation commit with HEAD. It matches
+both paths of Git renames against each topic's sources and reports deleted,
+new and unmapped paths. Shared symbols suggest other topics to check.
+Staged and unstaged changes appear separately and block publication.
+Untracked files are listed but excluded. Missing or unrelated Git history
+stops the update. Restore the required history before retrying.
+
+If the commit is already current the host update exits immediately. If the
+commits have identical trees it advances the snapshot locally. Otherwise
+it starts Codex once using the [update skill](skills/knowledge-update/SKILL.md).
+Codex checks callers and dependencies with Serena when available, looking
+at the base revision for removed symbols. It submits only replacements,
+additions, obsolete IDs and reasons for unchanged affected pages. Review
+the result for indirect effects that may have escaped the analysis.
+
+The publisher checks the commit pair, topic schema and all resulting
+source paths. An outdated patch or missing source cannot advance the
+snapshot. Unchanged articles retain their content and modification times.
+The generated index, manifest and updated file inventory move together
+using Linux atomic directory exchange. This requires a filesystem supporting
+`renameat2(RENAME_EXCHANGE)`. On failure the prior snapshot stays in place.
+
+Keep manual notes outside `generated/`. The initial inventory in the project
+root remains a record of initial setup. After a refresh, the current inventory
+is under `generated/inventory/` and is used by status. No scheduled refresh
+runs. After upgrading from a previous image, rebuild the Project image and
+recreate the agent once to install the new commands and skill.
 
 ### Look up context for one task
 
