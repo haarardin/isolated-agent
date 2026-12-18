@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import sys
 import unicodedata
 
@@ -15,30 +14,10 @@ WORD = re.compile(r"[^\W_]+")
 CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
-def read_note(root, relative, maximum):
-    # Open components relative to their parent so links cannot redirect a read.
-    fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        parts = relative.split("/")
-        for i, part in enumerate(parts):
-            if part in ("", ".", ".."):
-                raise ValueError("invalid note path")
-            flags = os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDONLY
-            if i < len(parts) - 1:
-                flags |= os.O_DIRECTORY
-            child = os.open(part, flags, dir_fd=fd)
-            os.close(fd)
-            fd = child
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > maximum:
-            raise ValueError("unsafe or oversized note")
-        with os.fdopen(fd, "rb", closefd=False) as stream:
-            raw = stream.read(maximum + 1)
-        if len(raw) > maximum:
-            raise ValueError("oversized note")
-        return raw.decode("utf-8")
-    finally:
-        os.close(fd)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import knowledge_records as records
+
+read_note = records.read_note
 
 
 def fold(text):
@@ -61,6 +40,8 @@ def topics(root, snapshot):
             title, path, tags = match.groups()
             seen.add(path)
             yield path, title, [tags[:512]], [], []
+    for note in records.latest(root):
+        yield (note["path"], note["title"] + " (" + note["state"] + ")", note["tags"] + [note["id"], note["kind"], note["state"]], [], [])
     if snapshot:
         data = json.loads(read_note(root, "generated/manifest.json", 4194304))
         if data["commit"] != snapshot:
@@ -104,8 +85,11 @@ def excerpt(text, terms, size):
     return ("…" if start else "") + text[start:start + size - 2] + "…"
 
 
-def main():
+def main(raw):
     root, head, snapshot, dirty, mode = sys.argv[1:6]
+    if mode in ("audit", "journal", "record"):
+        records.run(mode, Path(root), head, snapshot, dirty, *sys.argv[6:], raw=raw, link=LINK)
+        return
     parser = argparse.ArgumentParser(prog="knowledge " + mode + " PROJECT")
     parser.add_argument("query")
     parser.add_argument("--limit", type=int, default=3)
@@ -149,6 +133,8 @@ def main():
             share = remaining
         if mode == "context":
             body = read_note(root, path, 262144)
+            if body.startswith("<!-- "):
+                body = body.partition("\n")[2]
             detail = excerpt(body, terms, share - 4)
         else:
             detail = clean(" ".join(symbols[:2] + sources[:2]))[:max(0, share - 4)]
@@ -163,10 +149,11 @@ def main():
 if __name__ == "__main__":
     try:
         # Keep the selected manifest and its page bodies in one generation.
+        raw = sys.stdin.buffer.read(65537) if sys.argv[5] == "record" else None
         lock = os.open(sys.argv[1], os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            fcntl.flock(lock, fcntl.LOCK_SH)
-            main()
+            fcntl.flock(lock, fcntl.LOCK_EX if sys.argv[5] == "record" else fcntl.LOCK_SH)
+            main(raw)
         finally:
             os.close(lock)
     except (OSError, ValueError, KeyError, TypeError) as exc:

@@ -456,6 +456,77 @@ bash '{self.command}' apply api < '{fixture}'
             self.assertEqual(sorted(pool.map(attempt, range(2))), [0, 1])
         self.assertIn("Documentation: current", self.cli("status", "api"))
 
+    def record(self, **args):
+        return json.dumps(dict(dict(project="api", kind="task", id="retry", state="blocked",
+                                    revision=1, title="Повторы", tags=["retry"], body="Waiting for QA"), **args))
+
+    def test_journal_preserves_history_and_searches_latest(self):
+        git, _, folder = self.update_fixture()
+        self.cli("record", "api", data=self.record())
+        self.assertIn("Waiting for QA", self.cli("context", "api", "retry"))
+        for revision, state in enumerate(("active", "completed"), 2):
+            self.cli("record", "api", data=self.record(revision=revision, state=state, body="New progress"))
+        git("commit", "--allow-empty", "-m", "advance")
+        self.cli("update", "api")
+        record = json.loads(self.cli("journal", "api"))["records"][0]
+        self.assertEqual(record["state"], "completed")
+        self.assertEqual(len(record["history"]), 3)
+        self.assertIn("Waiting for QA", (folder.parent / record["history"][0]).read_text())
+        result = self.cli("context", "api", "повторы")
+        self.assertIn("New progress", result)
+        self.assertNotIn("Waiting for QA", result)
+        self.assertNotIn("<!--", result)
+        self.assertNotIn("tasks/blocked", self.cli("search", "api", "blocked"))
+
+    def test_record_rejects_unsafe_and_conflicting_input(self):
+        self.repo("api")
+        self.cli("init", "api")
+        for kwargs in (dict(id="../escape"), dict(state="other"), dict(project="web"), dict(revision=2),
+                       dict(body="ghp_" + "x"*30), dict(title="bad\nheader")):
+            self.cli("record", "api", data=self.record(**kwargs), ok=False)
+        self.cli("record", "api", data=self.record())
+        self.cli("record", "api", data=self.record(state="completed"), ok=False)
+        (self.storage / "api/tasks/active").symlink_to(self.workspace)
+        self.cli("record", "api", data=self.record(revision=2, state="active"), ok=False)
+        self.assertFalse(list(self.workspace.glob("*.md")))
+
+    def test_single_checkout_concurrent_journal_writers(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.repo(".")
+        self.cli("init")
+        def attempt(state):
+            return subprocess.run(["bash", self.command, "record"], input=self.record(project=".", state=state),
+                                  text=True, capture_output=True).returncode
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(attempt, ("active", "blocked"))), [0, 1])
+        self.assertEqual(len(json.loads(self.cli("journal"))["records"]), 1)
+        self.assertIn("Waiting for QA", self.cli("context", ".", "retry"))
+
+    def test_decisions_and_failures_are_project_local(self):
+        for name in ("api", "web"):
+            self.repo(name)
+            self.cli("init", name)
+        for kind, state in (("decision", "accepted"), ("troubleshooting", "failed")):
+            self.cli("record", "api", data=self.record(kind=kind, state=state))
+        self.assertEqual(len(json.loads(self.cli("journal", "api"))["records"]), 2)
+        self.assertIn("review-overlap", self.cli("audit", "api"))
+        self.assertIn("No indexed matches", self.cli("search", "web", "retry"))
+
+    def test_audit_reports_changed_missing_and_inconsistent_without_writing(self):
+        git, repo, folder = self.update_fixture()
+        self.assertEqual(json.loads(self.cli("audit", "api"))["findings"], [])
+        (folder.parent / "INDEX.md").write_text("- [Missing](features/absent.md)")
+        (folder / "INDEX.md").write_text("broken")
+        (repo / "go.mod").write_text("changed")
+        git("rm", "cmd/api/main.go")
+        git("commit", "-am", "changes")
+        (repo / "README.md").write_text("dirty")
+        report = json.loads(self.cli("audit", "api"))
+        issues = {x["issue"] for x in report["findings"]}
+        self.assertTrue({"missing-source", "changed-source", "inconsistent-page", "tracked-edits",
+                         "invalid-manual-link", "outdated-documentation"} <= issues)
+        self.assertEqual((folder / "INDEX.md").read_text(), "broken")
+
     def test_overlay(self):
         with mock.patch.object(deps, "ROOT", self.root), mock.patch.dict(os.environ, {
             "PROJECT_DIR": "workspace", "AGENT_KNOWLEDGE": "false",

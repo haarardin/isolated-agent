@@ -62,6 +62,14 @@ For explicit requests to generate initial technical documentation, follow
 /etc/codex/skills/knowledge-init/SKILL.md in this session. Do not launch
 nested Codex sessions. Ordinary implementation tasks only read notes.
 
+On explicit requests to review documentation follow
+/etc/codex/skills/knowledge-audit/SKILL.md. For an explicit handoff, ADR,
+task status or troubleshooting record follow
+/etc/codex/skills/knowledge-record/SKILL.md. For resumed work look up the
+specific task ID in knowledge context, verify the latest state against
+source and inspect older revisions only if necessary. A failed approach
+or superseded decision is historical evidence. Never record work silently.
+
 ## Multiple Git checkouts
 
 For tasks in a child checkout, resolve the exact directory with

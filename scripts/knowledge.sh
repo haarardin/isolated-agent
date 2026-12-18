@@ -9,8 +9,8 @@ storage=/knowledge
 fail() { printf 'knowledge: %s\n' "$*" >&2; exit 1; }
 case ${1:-} in
   search|context) [[ $# -ge 3 ]] || fail 'usage: knowledge {search|context} PROJECT "query" [--limit N] [--chars N]' ;;
-  init|status|prepare|generate|publish|plan|update|apply) [[ $# -le 2 ]] || fail 'expected at most one project' ;;
-  *) fail 'usage: knowledge {init|status|prepare|generate|publish|search|context|plan|update|apply} ...' ;;
+  init|status|prepare|generate|publish|plan|update|apply|audit|journal|record) [[ $# -le 2 ]] || fail 'expected at most one project' ;;
+  *) fail 'usage: knowledge {init|status|prepare|generate|publish|search|context|plan|update|apply|audit|journal|record} ...' ;;
 esac
 project=${2:-.}
 if [[ $project == . ]]; then
@@ -29,7 +29,7 @@ dest=$storage/$name
 head=$(git -C "$repo" rev-parse --verify 'HEAD^{commit}') || fail 'commit the project first'
 
 status() {
-  local inventory=$dest indexed state
+  local inventory=$dest state
   if [[ -d $dest/generated/inventory ]]; then
     [[ ! -L $dest/generated && ! -L $dest/generated/inventory ]] || fail 'unsafe inventory'
     inventory=$dest/generated/inventory
@@ -138,9 +138,11 @@ if [[ $1 == plan || $1 == update || $1 == apply ]]; then
   exit 0
 fi
 
-if [[ $1 == search || $1 == context ]]; then
+if [[ $1 == search || $1 == context || $1 == audit || $1 == journal || $1 == record ]]; then
   [[ -d $dest ]] || fail 'no notes initialized for this project'
   status >/dev/null
+  git -C "$repo" merge-base "$indexed" "$head" >/dev/null 2>&1 ||
+    fail 'missing or unrelated inventory history'
   snapshot=
   if [[ -e $generated || -L $generated ]]; then
     check_snapshot
@@ -151,6 +153,9 @@ if [[ $1 == search || $1 == context ]]; then
   git -C "$repo" diff --ignore-submodules=none --cached --quiet --no-ext-diff --no-textconv "$head" -- &&
     git -C "$repo" diff --ignore-submodules=none --quiet --no-ext-diff --no-textconv -- || dirty=dirty
   command -v python3 >/dev/null || fail 'rebuild the Project image with AGENT_KNOWLEDGE=true'
+  if [[ $1 == audit || $1 == journal || $1 == record ]]; then
+    set -- "$1" "$project" "$repo" "$project" "$indexed"
+  fi
   exec python3 -I -B /opt/isolated-agent/knowledge-search.py "$dest" "$head" "$snapshot" "$dirty" "$1" "${@:3}"
 fi
 

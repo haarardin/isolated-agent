@@ -528,6 +528,55 @@ is under `generated/inventory/` and is used by status. No scheduled refresh
 runs. After upgrading from a previous image, rebuild the Project image and
 recreate the agent once to install the new commands and skill.
 
+### Audit documentation and keep a project journal
+
+With knowledge enabled, rebuild and recreate the agent once after upgrading
+(`make build-project && make recreate-agent`). Initialize the selected
+checkout with `make knowledge-init PROJECT=api` if needed.
+
+| Host command | In the agent | Result |
+| --- | --- | --- |
+| `make knowledge-audit PROJECT=api` | `knowledge audit api` | Local JSON report without a model call |
+| `make knowledge-journal PROJECT=api` | `knowledge journal api` | Current records with paths to earlier revisions |
+| `make knowledge-record PROJECT=api` | `knowledge record api` | Append one JSON object from standard input |
+
+From the phone, ask Codex to run `$knowledge-audit api retry` for a focused
+read-only comparison with code and callers using Serena when available.
+The local audit flags changed or missing sources, stale snapshots, invalid
+manual links, inconsistent generated pages and possible title overlaps.
+Review the JSON findings even on success. Unsafe or incomplete snapshots
+can stop the command with an error. A clean structural audit does not prove
+that prose agrees with the code.
+
+Use `$knowledge-record api` followed by a request such as "Save task retry
+as blocked, waiting for QA" or "Record the accepted retry policy and why".
+The agent can also record a failed experiment or a verified fix. For a
+single checkout use dot in the chat and JSON, and omit PROJECT on the host.
+
+```bash
+make knowledge-record PROJECT=api <<'JSON'
+{"project":"api","kind":"task","id":"retry","revision":1,"state":"blocked","title":"Retry handling","tags":["retry","повторы"],"body":"Backoff implemented. Waiting for QA before enabling retries."}
+JSON
+make knowledge-journal PROJECT=api
+make knowledge-context PROJECT=api QUERY=retry
+```
+
+| Kind | States | Directory in the project's notes |
+| --- | --- | --- |
+| decision | accepted, superseded | decisions/ |
+| troubleshooting | failed, resolved | troubleshooting/ |
+| task | active, blocked, completed | tasks/active/, tasks/blocked/, tasks/completed/ |
+
+Each (kind, id) has its own sequence. Submit the full current description
+and the next revision number to change state. Concurrent writes for the same
+revision cannot both succeed. Reserve `slug.000001.md` style names in these
+folders for the journal. Keep the files in place. Each records UTC time, HEAD
+and tracked working tree status. They may describe unfinished work.
+The latest revision alone participates in search via its title, state, ID
+and tags. Use journal history paths for older entries. Journal writes need
+hard-link support. They never update the generated documentation snapshot.
+No automatic recording runs. Never include secrets in the body or metadata.
+
 ### Look up context for one task
 
 Set `AGENT_KNOWLEDGE=true` before `make build-project`, then recreate the
