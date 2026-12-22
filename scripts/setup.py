@@ -129,7 +129,8 @@ def main():
     settings = dict(COMPOSE_PROJECT_NAME=project, **paths, AGENT_RUNTIME="codex" if codex else "opencode",
                     AGENT_KNOWLEDGE=str(knowledge).lower(), SERENA_MULTI_PROJECT=str(multi).lower(),
                     AGENT_SUBNET="auto")
-    for key in ("CODEX_STATE_MOUNT_SOURCE", "CODEX_PROJECT_KEY", "AGENT_GIT_CREDENTIALS", "GIT_CREDENTIALS_DIR"):
+    # The outer Make computed these defaults before the workspace was selected.
+    for key in ("AGENT_NETWORK_NAME", "PROJECT_IMAGE", "CODEX_STATE_MOUNT_SOURCE", "CODEX_PROJECT_KEY", "AGENT_GIT_CREDENTIALS", "GIT_CREDENTIALS_DIR"):
         os.environ.pop(key, None)
     os.environ.update(settings)
     with tempfile.TemporaryDirectory() as tmp:

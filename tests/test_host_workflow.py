@@ -92,6 +92,25 @@ class HostWorkflow(unittest.TestCase):
         (self.root / "alias").symlink_to(self.state)
         self.make("deps-validate", f"AGENT_DATA_DIR={self.root}/alias", ok=False)
 
+    def test_setup_first_launch_uses_selected_workspace_identity(self):
+        self.copy(self.app)
+        makefile = self.app / "Makefile"
+        # Keep the real variable definitions and setup recipe, stub out Podman targets.
+        prefix = makefile.read_text().split("upgrade:\n")[0]
+        makefile.write_text(prefix + """
+deps-validate preflight build up doctor: ; @echo "identity $(AGENT_NETWORK_NAME) $(PROJECT_IMAGE) $(CODEX_STATE_MOUNT_SOURCE)" >> identities
+""")
+        answers = ["my-agent", str(self.workspace), str(self.state), "-", "y", "n", "y",
+                   "y", "y", "n", "go", "", "y", "y", "n"]
+        self.make("setup", answers="\n".join(answers) + "\n")
+        log = self.app / "identities"
+        first = log.read_text().splitlines()
+        self.make("up")
+        expected = log.read_text().splitlines()[-1]
+        self.assertIn("my-agent_isolated-dev", expected)
+        self.assertIn(str(self.state / "codex"), expected)
+        self.assertEqual(first, [expected] * 5)
+
     def test_catalog_and_custom_validation(self):
         groups = setup.catalog()
         self.assertGreaterEqual(len(groups), 30)

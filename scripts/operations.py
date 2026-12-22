@@ -23,7 +23,8 @@ def run(*args, capture=False, required=True, timeout=None):
 
 def probe(*args):
     try:
-        return run(*args, capture=True, required=False, timeout=45)
+        timeout = 105 if args == ("bash", "scripts/network-check.sh") else 45
+        return run(*args, capture=True, required=False, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
 
