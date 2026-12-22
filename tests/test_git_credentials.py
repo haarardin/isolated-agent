@@ -79,7 +79,7 @@ class GitCredentials(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     deps.git_directory()
         os.environ["GIT_CREDENTIALS_DIR"] = str(self.external)
-        for source in (outside, self.external, self.external / "child"):
+        for source in (self.external, self.external / "child"):
             with mock.patch.dict(os.environ, PROJECT_DIR=str(source)):
                 with self.assertRaises(ValueError):
                     deps.prepare_tool_state({})

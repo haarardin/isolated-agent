@@ -364,9 +364,11 @@ def data_root():
     workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
     if (not path.is_absolute() or path.resolve() != path or not re.fullmatch(r"/[a-zA-Z0-9._/+@-]+", value)):
         err("AGENT_DATA_DIR must be an absolute host path without links or spaces")
-    for other in (ROOT, workspace, external_git_directory()):
+    if workspace.is_relative_to(path):
+        err("AGENT_DATA_DIR cannot contain or equal PROJECT_DIR")
+    for other in (ROOT, external_git_directory()):
         if other and (path.is_relative_to(other) or other.is_relative_to(path)):
-            err("AGENT_DATA_DIR must be separate from the checkout, workspace and Git credentials")
+            err("AGENT_DATA_DIR must be separate from the checkout and Git credentials")
     if path.exists() and (not path.is_dir() or path.stat().st_uid != os.getuid()
                           or path.stat().st_mode & 0o077):
         err("AGENT_DATA_DIR must be a private directory owned by you (chmod 700)")
@@ -438,7 +440,7 @@ def workspace_volume(setting, name):
     key = hashlib.sha256((project + "\0" + str(workspace)).encode()).hexdigest()[:24]
     base = data_path(name) if name == "knowledge" else ROOT / "volumes" / name
     directory = base / key
-    if directory.resolve() != directory or workspace.is_relative_to(base) or base.is_relative_to(workspace):
+    if directory.resolve() != directory or workspace.is_relative_to(base) or (base.is_relative_to(workspace) and not (name == "knowledge" and os.environ.get("AGENT_DATA_DIR"))):
         err(setting + " requires a separate, non-symlink directory outside PROJECT_DIR")
     return directory
 
@@ -477,6 +479,11 @@ def validate_git_store(directory):
         err("Unexpected Git helper config in credential directory")
 
 
+def workspace_child(path):
+    workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
+    return workspace in path.parents
+
+
 def check_git_mount(mounts):
     """Check the saved bind before resuming the agent or opening a new session."""
     expected = git_directory()
@@ -485,10 +492,11 @@ def check_git_mount(mounts):
         if matches:
             err("disabled Git credentials are still mounted")
         return
+    writable = workspace_child(expected)
     if (len(matches) != 1 or matches[0].get("Type") != "bind"
-            or matches[0].get("RW") is not False
+            or matches[0].get("RW") is not writable
             or matches[0].get("Source") != str(expected)):
-        err("missing or incorrect read-only Git credential mount")
+        err("missing or incorrect " + ("writable" if writable else "read-only") + " Git credential mount")
     validate_git_store(expected)
 
 
@@ -510,11 +518,10 @@ def prepare_git(directory):
 
 
 def check_volume_sources(data):
-    # A second bind of the same host tree can defeat a read-only mount,
-    # including via a sidecar or after an optional volume is disabled.
+    # Explicit children of the workspace share its access. Runtime stores must stay distinct.
     project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
     storage = data_root()
-    sources = [(ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()]
+    sources = []
     if agent_enabled(data, "codex") and os.environ.get("CODEX_STATE_MOUNT_TYPE", "bind") == "bind":
         codex = ROOT / os.environ.get("CODEX_STATE_MOUNT_SOURCE", str(storage / "codex"))
         if os.environ.get("AGENT_DATA_DIR") and (codex.resolve() != codex or not codex.is_relative_to(storage / "codex")):
@@ -530,12 +537,16 @@ def check_volume_sources(data):
                 err("Overlapping runtime state paths: " + item["id"])
             sources.append(path)
     external = external_git_directory()
-    if external is not None and any(external.is_relative_to(source) or source.is_relative_to(external)
-                                    for source in sources):
+    workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
+    if external is not None and (workspace.is_relative_to(external) or any(
+            external.is_relative_to(source) or source.is_relative_to(external) for source in sources)):
         err("GIT_CREDENTIALS_DIR overlaps workspace or runtime state")
     for name, flag in (("git", "AGENT_GIT_CREDENTIALS"), ("knowledge", "AGENT_KNOWLEDGE")):
         base = (storage / name if name == "knowledge" else ROOT / "volumes" / name).resolve()
         protected = base.exists() or os.environ.get(flag) == "true"
+        if workspace.is_relative_to(base) or (protected and workspace in base.parents
+                and not (name == "knowledge" and os.environ.get("AGENT_DATA_DIR") and workspace_child(storage))):
+            err(f"Workspace overlaps reserved volumes/{name}")
         for source in sources:
             if source.is_relative_to(base) or (protected and base.is_relative_to(source)):
                 err(f"Workspace or runtime state overlaps reserved volumes/{name}")
@@ -666,7 +677,7 @@ def generate(data, folder=OUT):
         compose += ["      - type: bind",
                     "        source: " + json.dumps(str(git_dir)),
                     "        target: " + GIT_TARGET,
-                    "        read_only: true",
+                    "        read_only: " + ("false" if workspace_child(git_dir) else "true"),
                     "    environment:",
                     "      GIT_CONFIG_GLOBAL: " + git_config,
                     '      GIT_TERMINAL_PROMPT: "0"']

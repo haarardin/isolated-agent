@@ -141,7 +141,8 @@ def doctor():
     valid = run("bash", "scripts/check-agent-state.sh", required=False).returncode == 0
     check("Workspace and state mounts", valid)
     if valid:
-        print("  Git:", "read-only" if deps.git_directory() else "disabled")
+        git = deps.git_directory()
+        print("  Git:", "disabled" if not git else "writable in workspace" if deps.workspace_child(git) else "read-only")
         print("  Knowledge:", "writable mount" if deps.knowledge_directory() else "disabled")
         if deps.agent_enabled(data, "codex"):
             check("Codex workspace key", probe("podman", "exec", agent, "cat",

@@ -70,7 +70,7 @@ class HostWorkflow(unittest.TestCase):
     def test_setup_empty_extras_and_storage_retry(self):
         self.copy(self.app)
         groups = "go python node git http docs gstreamer archives media search build debug cpp node rust xml"
-        answers = ["inno-agent", str(self.workspace), str(self.workspace / "state"), "",
+        answers = ["inno-agent", str(self.workspace), str(self.workspace), "",
                    str(self.workspace), "", "", "y", "n", "y", "y", "y", "y", groups, "", "y", "n"]
         output = self.make("setup", answers="\n".join(answers) + "\n")
         self.assertIn("Retry paths", output)
@@ -78,6 +78,21 @@ class HostWorkflow(unittest.TestCase):
         self.make("deps-validate")
         profile = tomllib.loads((self.app / "dependencies/local.toml").read_text())
         self.assertEqual(profile["apt"]["packages"].count("nodejs"), 1)
+
+    def test_setup_workspace_children(self):
+        self.copy(self.app)
+        ws = self.root / "inno"
+        answers = ["test-agent", str(ws), str(ws / "agent-data"), str(ws / "git"),
+                   "y", "n", "y", "y", "y", "y", "go python node git node", "", "y", "n"]
+        self.make("setup", answers="\n".join(answers) + "\n")
+        self.make("deps-validate", "prepare-state", "deps-tool-state", "deps-generate")
+        key = next((ws / "agent-data/codex").iterdir()).name
+        for kind in ("knowledge", "serena"):
+            self.assertTrue((ws / "agent-data" / kind / key).is_dir())
+        self.assertTrue((ws / "git/credentials").is_file())
+        overlay = (self.app / ".generated/compose.tools.yaml").read_text()
+        self.assertIn("target: /root/.config/git\n        read_only: false", overlay)
+        self.make("deps-validate", f"GIT_CREDENTIALS_DIR={ws}/agent-data", ok=False)
 
     def test_setup_external_data_survives_new_checkout(self):
         self.copy(self.app)
@@ -118,7 +133,7 @@ class HostWorkflow(unittest.TestCase):
                 self.assertEqual(note.read_text(), "persistent")
         self.make("prepare-state", f"PROJECT_DIR={self.root}/different")
         self.assertEqual(len(list((self.state / "codex").iterdir())), 2)
-        self.make("deps-validate", f"AGENT_DATA_DIR={self.workspace}/data", ok=False)
+        self.make("deps-validate", f"AGENT_DATA_DIR={self.workspace}", ok=False)
         self.make("deps-validate", f"AGENT_DATA_DIR={self.git}", ok=False)
         self.make("deps-validate", f"AGENT_DATA_DIR={self.app}/data", ok=False)
         (self.root / "alias").symlink_to(self.state)
