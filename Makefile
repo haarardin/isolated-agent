@@ -43,7 +43,14 @@ CODEX_PROJECT_KEY := $(shell python3 scripts/project-state.py --project-dir "$(P
 # Default: host bind directories under the isolated-agent repository root.
 # Each base directory receives a source-project fingerprint subdirectory.
 # A bare name (no slash) still selects a legacy Podman named volume.
+# Treat the original default in older .env files as relocatable.
 CODEX_STATE_VOLUME ?= ./volumes/codex
+ifneq ($(strip $(AGENT_DATA_DIR)),)
+ifeq ($(CODEX_STATE_VOLUME),./volumes/codex)
+override CODEX_STATE_VOLUME := $(AGENT_DATA_DIR)/codex
+endif
+endif
+export AGENT_DATA_DIR GIT_CREDENTIALS_DIR
 CODEX_STATE_MOUNT_TYPE := $(shell python3 scripts/project-state.py --project-dir "$(PROJECT_DIR)" --compose-project "$(COMPOSE_PROJECT_NAME)" --kind codex --storage "$(CODEX_STATE_VOLUME)" --field mount-type)
 CODEX_STATE_MOUNT_SOURCE := $(shell python3 scripts/project-state.py --project-dir "$(PROJECT_DIR)" --compose-project "$(COMPOSE_PROJECT_NAME)" --kind codex --storage "$(CODEX_STATE_VOLUME)" --field mount-source)
 CODEX_NAMED_VOLUME := $(shell python3 scripts/project-state.py --project-dir "$(PROJECT_DIR)" --compose-project "$(COMPOSE_PROJECT_NAME)" --kind codex --storage "$(CODEX_STATE_VOLUME)" --field named-volume)
@@ -98,6 +105,9 @@ CODEX_FEATURE_MEMORIES ?= true
 
 help:
 	@printf '%s\n' \
+	  'make setup          Choose a stack and configure a new installation' \
+	  'make upgrade        Fast-forward and update a running online stack' \
+	  'make project-add URL=https://host/owner/repo.git [PROJECT=name] [GENERATE=true]' \
 	  'make preflight      Check host requirements' \
 	  'make doctor         Check the running agent toolchain/runtime' \
 	  'make build          Build Base, enabled agents, Dependencies and Project images' \
@@ -181,6 +191,7 @@ git-credential git-credential-remove:
 	@python3 -B scripts/git-credential.py $@
 
 memory-info:
+	@printf 'Agent data:          %s\n' "$${AGENT_DATA_DIR:-./volumes}"
 	@printf 'Project path:         %s\n' "$(abspath $(PROJECT_DIR))"
 	@printf 'Project key:          %s\n' "$(CODEX_PROJECT_KEY)"
 	@printf 'Codex (%s):        %s -> /root/.codex\n' "$(CODEX_STATE_MOUNT_TYPE)" "$(CODEX_STATE_MOUNT_SOURCE)"
@@ -197,7 +208,10 @@ network-ensure: preflight
 	@python3 scripts/network-preflight.py --ensure --subnet "$(AGENT_SUBNET)" --project "$(COMPOSE_PROJECT_NAME)" --network-name "$(AGENT_NETWORK_NAME)" --state .state/network.json
 
 prepare-state:
-	@if [ "$(python3 scripts/dependencies.py agent-enabled --name codex)" = "true" ]; then \
+ifneq ($(strip $(AGENT_DATA_DIR)),)
+	@python3 -B scripts/dependencies.py validate
+endif
+	@active="$$(python3 scripts/dependencies.py agent-enabled --name codex)" || exit 1; if [ "$$active" = "true" ]; then \
 	python3 scripts/prepare-state.py --codex-type "$(CODEX_STATE_MOUNT_TYPE)" --codex-source "$(CODEX_STATE_MOUNT_SOURCE)" --codex-named-volume "$(CODEX_NAMED_VOLUME)" --codex-create-named-volume "$(CODEX_CREATE_NAMED_VOLUME)" --podman "$(PODMAN)"; \
 	else printf "Codex disabled; skipping Codex state preparation.\\n"; fi
 
@@ -231,8 +245,31 @@ deps-tools-up: deps-generate deps-tool-state deps-reconcile
 		printf 'Agent Tools: no sidecars enabled; skipping Compose sidecar startup.\n'; \
 	fi
 
+export BASE_IMAGE DEPENDENCIES_IMAGE PROJECT_APT_PACKAGES CODEX_AGENTS_FILE
+export CODEX_MODEL CODEX_MODEL_REASONING_EFFORT CODEX_PLAN_REASONING_EFFORT
+export CODEX_MODEL_VERBOSITY CODEX_PERSONALITY CODEX_REVIEW_MODEL CODEX_SERVICE_TIER
+export CODEX_FILE_OPENER CODEX_APPROVAL_POLICY CODEX_SANDBOX_MODE CODEX_NETWORK_ACCESS
+export CODEX_WEB_SEARCH CODEX_PROJECT_DOC_MAX_BYTES CODEX_SHELL_IGNORE_DEFAULT_EXCLUDES CODEX_FEATURE_MEMORIES
+
+.PHONY: setup upgrade upgrade-deploy project-add
+setup:
+	@python3 -B scripts/setup.py
+
+upgrade:
+	@python3 -B scripts/operations.py upgrade
+
+upgrade-deploy:
+	@python3 -B scripts/operations.py deploy
+
+ifneq (,$(filter project-add,$(MAKECMDGOALS)))
+override export URL := $(value URL)
+override export PROJECT := $(value PROJECT)
+endif
+project-add: check-session-state
+	@python3 -B scripts/project-add.py
+
 doctor:
-	@bash scripts/doctor.sh
+	@python3 -B scripts/operations.py doctor
 
 # Deep check: starts Serena's real language servers and queries symbols.
 # Run after a project has source files; empty workspace is not a valid LSP probe.
@@ -289,6 +326,7 @@ build-base:
 		-f images/base/Containerfile \
 		-t $(BASE_IMAGE) \
 		.
+	@python3 -B scripts/operations.py base
 
 build-codex:
 	$(PODMAN) build \
@@ -321,6 +359,7 @@ build-project: deps-build
 		--build-arg CODEX_FEATURE_MEMORIES="$(CODEX_FEATURE_MEMORIES)" \
 		-t $(PROJECT_IMAGE) \
 		.
+	@python3 -B scripts/operations.py built
 
 # Unlike 'up', these targets do not invoke Compose or change images,
 # service profiles, networks, containers or persistent state. The checkpoint
@@ -334,10 +373,12 @@ stop:
 up: prepare-web
 	@bash scripts/check-agent-state.sh
 	$(COMPOSE_WEB) up -d
+	@python3 -B scripts/operations.py deployed
 
 up-example: prepare-web
 	@bash scripts/check-agent-state.sh
 	$(COMPOSE_EXAMPLE) up -d
+	@python3 -B scripts/operations.py deployed
 
 offline: network-ensure prepare-state deps-generate deps-tool-state deps-reconcile
 	@bash scripts/check-agent-state.sh
@@ -372,6 +413,7 @@ recreate-agent: prepare-web
 	@$(MAKE) deps-tools-up
 	@bash scripts/remove-service.sh agent
 	$(COMPOSE_EXAMPLE) up -d agent
+	@python3 -B scripts/operations.py deployed
 
 clean:
 	@bash scripts/cleanup.sh

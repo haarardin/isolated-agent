@@ -38,7 +38,8 @@ def select_agent(runtime: str, registry: Path = REGISTRY) -> list[str]:
 
 def enabled_runtime(runtime: str) -> bool:
     """Check declarative installation selection before invoking Compose."""
-    config = tomllib.loads((ROOT / "dependencies/dependencies.toml").read_text())
+    local = ROOT / "dependencies/local.toml"
+    config = tomllib.loads((local if local.exists() else ROOT / "dependencies/dependencies.toml").read_text())
     matches = [a["enabled"] for a in config.get("agents", [])
                if a.get("id") == runtime]
     return len(matches) == 1 and matches[0] is True

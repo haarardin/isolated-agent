@@ -18,7 +18,9 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "dependencies/dependencies.toml"
+CONFIG = ROOT / "dependencies/local.toml"
+if not CONFIG.exists():
+    CONFIG = ROOT / "dependencies/dependencies.toml"
 OUT = ROOT / ".generated"
 IDENT = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 PACKAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+.:~_-]*$")
@@ -354,6 +356,30 @@ def steps(lines, items):
 
 
 
+def data_root():
+    value = os.environ.get("AGENT_DATA_DIR")
+    if not value:
+        return ROOT / "volumes"
+    path = Path(value)
+    workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
+    if (not path.is_absolute() or path.resolve() != path or not re.fullmatch(r"/[a-zA-Z0-9._/+@-]+", value)):
+        err("AGENT_DATA_DIR must be an absolute host path without links or spaces")
+    for other in (ROOT, workspace, external_git_directory()):
+        if other and (path.is_relative_to(other) or other.is_relative_to(path)):
+            err("AGENT_DATA_DIR must be separate from the checkout, workspace and Git credentials")
+    if path.exists() and (not path.is_dir() or path.stat().st_uid != os.getuid()
+                          or path.stat().st_mode & 0o077):
+        err("AGENT_DATA_DIR must be a private directory owned by you (chmod 700)")
+    return path
+
+
+def data_path(relative):
+    path = data_root() / relative
+    if path.resolve() != path:
+        err("Refusing symlinked state directory: " + str(path))
+    return path
+
+
 def state_dir(tool, project_name):
     state = tool.get("state", {})
     if not state:
@@ -362,7 +388,8 @@ def state_dir(tool, project_name):
     if not re.fullmatch(r"[0-9a-f]{24}", key):
         project_dir = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
         key = hashlib.sha256((project_name + "\0" + str(project_dir)).encode()).hexdigest()[:24]
-    return (ROOT / state.get("base", "./volumes/tools/" + tool["id"]) / key).resolve()
+    base = Path(state.get("base", "./volumes/tools/" + tool["id"])).relative_to("volumes")
+    return data_path(base / key)
 
 
 def opencode_user_config():
@@ -409,7 +436,7 @@ def workspace_volume(setting, name):
     project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
     workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
     key = hashlib.sha256((project + "\0" + str(workspace)).encode()).hexdigest()[:24]
-    base = ROOT / "volumes" / name
+    base = data_path(name) if name == "knowledge" else ROOT / "volumes" / name
     directory = base / key
     if directory.resolve() != directory or workspace.is_relative_to(base) or base.is_relative_to(workspace):
         err(setting + " requires a separate, non-symlink directory outside PROJECT_DIR")
@@ -486,19 +513,28 @@ def check_volume_sources(data):
     # A second bind of the same host tree can defeat a read-only mount,
     # including via a sidecar or after an optional volume is disabled.
     project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
+    storage = data_root()
     sources = [(ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()]
     if agent_enabled(data, "codex") and os.environ.get("CODEX_STATE_MOUNT_TYPE", "bind") == "bind":
-        sources.append((ROOT / os.environ.get("CODEX_STATE_MOUNT_SOURCE", "./volumes/codex")).resolve())
+        codex = ROOT / os.environ.get("CODEX_STATE_MOUNT_SOURCE", str(storage / "codex"))
+        if os.environ.get("AGENT_DATA_DIR") and (codex.resolve() != codex or not codex.is_relative_to(storage / "codex")):
+            err("Remove conflicting CODEX_STATE_VOLUME or unset AGENT_DATA_DIR")
+        sources.append(codex.resolve())
     for item in [*enabled_agents(data), *enabled(data)]:
+        if item["id"] == "codex" and item in enabled_agents(data):
+            continue
         path = state_dir(item, project)
         if path is not None:
+            if os.environ.get("AGENT_DATA_DIR") and any(
+                    path.is_relative_to(other) or other.is_relative_to(path) for other in sources):
+                err("Overlapping runtime state paths: " + item["id"])
             sources.append(path)
     external = external_git_directory()
     if external is not None and any(external.is_relative_to(source) or source.is_relative_to(external)
                                     for source in sources):
         err("GIT_CREDENTIALS_DIR overlaps workspace or runtime state")
     for name, flag in (("git", "AGENT_GIT_CREDENTIALS"), ("knowledge", "AGENT_KNOWLEDGE")):
-        base = (ROOT / "volumes" / name).resolve()
+        base = (storage / name if name == "knowledge" else ROOT / "volumes" / name).resolve()
         protected = base.exists() or os.environ.get(flag) == "true"
         for source in sources:
             if source.is_relative_to(base) or (protected and base.is_relative_to(source)):
@@ -507,6 +543,8 @@ def check_volume_sources(data):
 
 def prepare_tool_state(data):
     check_volume_sources(data)
+    if os.environ.get("AGENT_DATA_DIR"):
+        data_root().mkdir(mode=0o700, parents=True, exist_ok=True)
     knowledge = knowledge_directory()
     if knowledge:
         knowledge.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -526,7 +564,7 @@ def prepare_tool_state(data):
         path = state_dir(tool, project_name)
         if path is None:
             continue
-        if not path.is_relative_to((ROOT / "volumes").resolve()) or path.is_symlink():
+        if not path.is_relative_to(data_root()) or path.is_symlink():
             err("Unsafe tool persistent state path: " + str(path))
         path.mkdir(parents=True, mode=0o700, exist_ok=True)
         if not path.is_dir():
@@ -719,6 +757,9 @@ def main():
     try:
         data = parse(args.config)
         if args.action in ("agent-enabled", "require-agent"):
+            if args.action == "agent-enabled" and args.name in ("codex", "opencode"):
+                print("true" if agent_enabled(data, args.name) else "false")
+                return 0
             if not args.name or args.name not in {a["id"] for a in data.get("agents", [])}:
                 err("Unknown agent: " + args.name)
             yes = agent_enabled(data, args.name)

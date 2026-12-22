@@ -1,5 +1,7 @@
 # Universal dependencies, coding agents and Agent Tools
 
+**Local installation.** `make setup` writes an ignored `dependencies/local.toml` which takes precedence over the complete default `dependencies/dependencies.toml` profile referenced below. Back it up alongside `.env`. `AGENT_DATA_DIR` relocates the runtime and knowledge bind directories under `volumes/` while retaining the workspace key. Git credentials, project files and Podman named volumes stay separate. See [setup and migration](../README.md#upgrade).
+
 The normal image chain is **Debian 13 Base → Dependencies → Project**.
 Only enabled `[[agents]]` are installed into the Dependencies image.
 By default Codex is enabled and OpenCode is disabled, preserving the old

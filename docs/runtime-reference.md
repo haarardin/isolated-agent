@@ -1,5 +1,7 @@
 # Runtime reference
 
+**Local installation.** `make setup` writes an ignored `dependencies/local.toml` which takes precedence over the complete default `dependencies/dependencies.toml` profile referenced below. Back it up alongside `.env`. `AGENT_DATA_DIR` relocates the runtime and knowledge bind directories under `volumes/` while retaining the workspace key. Git credentials, project files and Podman named volumes stay separate. See [setup and migration](../README.md#upgrade).
+
 [Setup and daily use](../README.md) · [Android](REMOTE-START.md) · [Serena](serena.md)
 
 ## Architecture

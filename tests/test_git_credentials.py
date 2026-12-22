@@ -151,7 +151,10 @@ class GitCredentials(unittest.TestCase):
                           CODEX_NAMED_VOLUME="test", GIT_CREDENTIALS_DIR=str(self.external),
                           AGENT_KNOWLEDGE="false")
         self.external.mkdir(mode=0o700)
-        mounts = [dict(Destination="/workspace", Source="projects"),
+        os.environ["CODEX_PROJECT_KEY"] = "a" * 24
+        mounts = [dict(Destination="/root/.serena", Type="bind", RW=True,
+                       Source=str(self.root / "volumes/serena" / ("a" * 24))),
+                  dict(Destination="/workspace", Source="projects"),
                   dict(Destination="/root/.codex", Source="volumes/codex/test", Type="bind"),
                   dict(Destination="/root/.config/git", Source=str(self.external), Type="bind", RW=False)]
 

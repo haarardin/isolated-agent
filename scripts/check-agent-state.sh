@@ -11,7 +11,7 @@ python3 - "$mounts" "${PROJECT_DIR:-./workspace}" \
  "${CODEX_NAMED_VOLUME:?}" <<'PY'
 import json, os, pathlib, sys
 sys.path.insert(0, "scripts")
-from dependencies import agent_enabled, check_volume_sources, check_git_mount, parse
+from dependencies import agent_enabled, check_volume_sources, check_git_mount, parse, state_dir, knowledge_directory, enabled
 mounts, expected_path, expected_type, expected_source, expected_volume = sys.argv[1:]
 info = json.loads(mounts)
 if not isinstance(info, list):
@@ -27,7 +27,10 @@ if os.path.realpath(workspace.get("Source", "")) != os.path.realpath(expected_pa
 
 knowledge = by_dest.get("/knowledge")
 if os.environ.get("AGENT_KNOWLEDGE") == "true":
-    expected = pathlib.Path("volumes/knowledge") / os.environ["CODEX_PROJECT_KEY"]
+    try:
+        expected = knowledge_directory()
+    except (ValueError, OSError) as exc:
+        fail(str(exc))
     if (not knowledge or knowledge.get("Type") != "bind"
             or knowledge.get("RW") is not True
             or os.path.realpath(knowledge.get("Source", "")) != str(expected.resolve())):
@@ -39,6 +42,13 @@ try:
     manifest = parse()
     check_volume_sources(manifest)
     check_git_mount(info)
+    for tool in enabled(manifest):
+        if tool["placement"] == "embedded" and tool.get("state"):
+            target = tool["state"]["target"]
+            actual = by_dest.get(target, {})
+            expected = state_dir(tool, os.environ["COMPOSE_PROJECT_NAME"])
+            if actual.get("Source") != str(expected) or actual.get("RW") is not True:
+                fail("incorrect tool state mount: " + target)
 except (OSError, ValueError) as exc:
     fail(str(exc))
 codex = by_dest.get("/root/.codex")
@@ -63,8 +73,7 @@ if agent_enabled(manifest, "opencode"):
     if not opencode or not config:
         fail("enabled OpenCode state/config is missing")
     agent = next(a for a in manifest.get("agents", []) if a["id"] == "opencode")
-    key = os.environ.get("CODEX_PROJECT_KEY", "")
-    expected_state = pathlib.Path(agent["state"]["base"]) / key
+    expected_state = state_dir(agent, os.environ["COMPOSE_PROJECT_NAME"])
     if (os.path.realpath(opencode.get("Source", "")) != os.path.realpath(expected_state)
             or os.path.realpath(config.get("Source", "")) !=
                 os.path.realpath("config/opencode.jsonc")
