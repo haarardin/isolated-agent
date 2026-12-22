@@ -41,7 +41,9 @@ git switch feat/workspace-git-credentials
 make setup
 ```
 
-Мастер спросит имя установки, пути к проектам, данным и токенам, выбор Codex, OpenCode, Serena, переключения проектов, документации и Remote Control. Для работы без токенов введите `-` в поле Git. Затем выберите группы через пробел и добавьте произвольные Debian-пакеты. Например:
+Мастер спросит имя установки, пути к проектам, данным и токенам, выбор Codex, OpenCode, Serena, переключения проектов, документации и Remote Control. Для хранения внутри isolated-agent нажмите Enter в полях `AGENT_DATA_DIR` и `GIT_CREDENTIALS_DIR`. Мастер предлагает `./volumes` и `./volumes/git`, принимает также их абсолютные пути. В этом режиме он оставляет оба пути вне `.env` и записывает `AGENT_GIT_CREDENTIALS=true`. Токены добавляйте через `make git-credential` в `volumes/git/<ключ>/credentials`. Перед удалением установки сохраните копию `volumes/`. Для внешнего хранения укажите абсолютные пути.
+
+Для работы без токенов введите `-` в поле Git. Затем выберите группы через пробел и добавьте произвольные Debian-пакеты. Например:
 
 ```text
 Group names: go python grpc postgres redis media gstreamer search

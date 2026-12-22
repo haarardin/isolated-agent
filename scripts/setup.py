@@ -102,9 +102,15 @@ def main():
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
         raise ValueError("Invalid Compose name")
     paths = {}
-    for key, suffix in (("PROJECT_DIR", "agent-projects"), ("AGENT_DATA_DIR", "agent-data"),
-                        ("GIT_CREDENTIALS_DIR", "agent-secrets/git")):
-        path = ask(key + (" (- to disable)" if key.startswith("GIT") else ""), home / suffix)
+    for key, default in (("PROJECT_DIR", home / "agent-projects"),
+                         ("AGENT_DATA_DIR", "./volumes"),
+                         ("GIT_CREDENTIALS_DIR", "./volumes/git")):
+        path = ask(key + (" (- to disable)" if key.startswith("GIT") else ""), default)
+        # Map local choices to the existing workspace-keyed storage mode.
+        if key != "PROJECT_DIR" and (ROOT / Path(path).expanduser()) == ROOT / default:
+            if key == "GIT_CREDENTIALS_DIR":
+                paths["AGENT_GIT_CREDENTIALS"] = "true"
+            continue
         if str(path) == "-" and key.startswith("GIT"):
             continue
         path = str(Path(path).expanduser())
@@ -130,7 +136,7 @@ def main():
                     AGENT_KNOWLEDGE=str(knowledge).lower(), SERENA_MULTI_PROJECT=str(multi).lower(),
                     AGENT_SUBNET="auto")
     # The outer Make computed these defaults before the workspace was selected.
-    for key in ("AGENT_NETWORK_NAME", "PROJECT_IMAGE", "CODEX_STATE_MOUNT_SOURCE", "CODEX_PROJECT_KEY", "AGENT_GIT_CREDENTIALS", "GIT_CREDENTIALS_DIR"):
+    for key in ("AGENT_DATA_DIR", "AGENT_NETWORK_NAME", "PROJECT_IMAGE", "CODEX_STATE_MOUNT_SOURCE", "CODEX_PROJECT_KEY", "AGENT_GIT_CREDENTIALS", "GIT_CREDENTIALS_DIR"):
         os.environ.pop(key, None)
     os.environ.update(settings)
     with tempfile.TemporaryDirectory() as tmp:

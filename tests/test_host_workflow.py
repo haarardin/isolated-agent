@@ -47,6 +47,26 @@ class HostWorkflow(unittest.TestCase):
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result.stdout
 
+    def test_setup_local_storage(self):
+        for mode in ("default", "relative", "absolute"):
+            self.app = self.root / mode
+            self.copy(self.app)
+            base = self.app / "volumes"
+            paths = {"default": ["", ""], "relative": ["./volumes", "./volumes/git"],
+                     "absolute": [str(base), str(base / "git")]}[mode]
+            answers = ["inno-agent", str(self.workspace), *paths, "y", "n", "y", "y",
+                       "y", "y", "go", "openssh-client git", "y", "n"]
+            self.make("setup", answers="\n".join(answers) + "\n")
+            env = (self.app / ".env").read_text()
+            self.assertNotIn("AGENT_DATA_DIR=", env)
+            self.assertNotIn("GIT_CREDENTIALS_DIR=", env)
+            self.assertIn("AGENT_GIT_CREDENTIALS=true", env)
+            self.make("deps-validate", "prepare-state", "deps-tool-state", "deps-generate")
+            key = next((base / "codex").iterdir()).name
+            for kind in ("git", "knowledge", "serena"):
+                self.assertTrue((base / kind / key).is_dir())
+            self.assertTrue((base / "git" / key / "config").is_file())
+
     def test_setup_external_data_survives_new_checkout(self):
         self.copy(self.app)
         (self.app / "config/toolsets.local.toml").write_text('voip = ["libopus-dev", "libpq-dev"]')
