@@ -26,7 +26,115 @@ class GitCredentials(unittest.TestCase):
             "COMPOSE_PROJECT_NAME": "test", "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_TERMINAL_PROMPT": "0", "HOME": str(self.root),
         }))
+        os.environ.pop("GIT_CREDENTIALS_DIR", None)
         self.folder = deps.git_directory()
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        self.external = Path(outside.name).resolve() / "private git"
+
+    def test_external_manual_store_and_helper(self):
+        os.environ.pop("AGENT_GIT_CREDENTIALS")
+        os.environ["GIT_CREDENTIALS_DIR"] = str(self.external)
+        data = {"agents": [{"id": "codex", "enabled": True}]}
+        deps.prepare_tool_state(data)
+        self.assertEqual(list(self.external.iterdir()), [self.external / "credentials"])
+        creds = self.external / "credentials"
+        self.assertEqual(creds.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.external.stat().st_mode & 0o777, 0o700)
+        creds.write_text("https://a:first@example.org/org/a.git\nhttps://b:second@example.org/org/b.git\n")
+        (self.root / ".config").mkdir()
+        (self.root / ".config/git").symlink_to(self.external)
+        os.environ["GIT_CONFIG_GLOBAL"] = str(deps.GIT_CONFIG_FILE)
+
+        def lookup(name):
+            return subprocess.run(["git", "credential", "fill"], cwd=self.root, text=True,
+                                  input=f"url=https://example.org/org/{name}.git\n\n", capture_output=True)
+        self.assertIn("password=first", lookup("a").stdout)
+        self.assertIn("password=second", lookup("b").stdout)
+        self.assertNotEqual(lookup("other").returncode, 0)
+        with mock.patch("builtins.input", return_value="a"), mock.patch.object(
+                manage.getpass, "getpass", return_value="rotated"):
+            manage.update(self.external, "https://example.org/org/a.git", False)
+        manage.update(self.external, "https://example.org/org/b.git", True)
+        self.assertIn("password=rotated", lookup("a").stdout)
+        self.assertNotEqual(lookup("b").returncode, 0)
+        os.environ.update(PROJECT_DIR="other", COMPOSE_PROJECT_NAME="new")
+        self.assertEqual(deps.git_directory(), self.external)
+        deps.generate(data, self.root)
+        overlay = (self.root / "compose.tools.yaml").read_text()
+        self.assertIn(str(self.external), overlay)
+        self.assertIn("GIT_CONFIG_GLOBAL: " + deps.GIT_IMAGE_CONFIG, overlay)
+        self.assertIn("target: /root/.config/git\n        read_only: true", overlay)
+        self.assertNotIn("rotated", overlay)
+        os.environ["AGENT_GIT_CREDENTIALS"] = "false"
+        deps.generate(data, self.root)
+        self.assertNotIn(str(self.external), (self.root / "compose.tools.yaml").read_text())
+
+    def test_external_boundaries(self):
+        outside = self.external.parent
+        alias = outside / "alias"
+        alias.symlink_to(self.external)
+        for path in ("relative", self.root / "private", alias, outside / "$HOME"):
+            with self.subTest(path=path), mock.patch.dict(os.environ, GIT_CREDENTIALS_DIR=str(path)):
+                with self.assertRaises(ValueError):
+                    deps.git_directory()
+        os.environ["GIT_CREDENTIALS_DIR"] = str(self.external)
+        for source in (outside, self.external, self.external / "child"):
+            with mock.patch.dict(os.environ, PROJECT_DIR=str(source)):
+                with self.assertRaises(ValueError):
+                    deps.prepare_tool_state({})
+        with mock.patch.dict(os.environ, CODEX_STATE_MOUNT_SOURCE=str(outside)):
+            with self.assertRaises(ValueError):
+                deps.generate({"agents": [{"id": "codex", "enabled": True}]}, self.root)
+        self.assertFalse(self.external.exists())
+        self.external.mkdir(mode=0o700)
+        for name in ("config", "credentials"):
+            path = self.external / name
+            path.touch(mode=0o600 if name == "config" else 0o644)
+            if name == "credentials":
+                path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                deps.prepare_tool_state({})
+            path.unlink()
+        (self.external / "credentials").symlink_to(self.root / "other")
+        with self.assertRaises(ValueError):
+            deps.prepare_tool_state({})
+
+    def test_running_mount_with_codex_only_profile(self):
+        import json
+        import shutil
+        for path in ("scripts/check-agent-state.sh", "scripts/dependencies.py", "config/agent-runtimes.json",
+                     "dependencies/scripts/install-codex.sh", "dependencies/scripts/install-go.sh"):
+            (self.root / path).parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(ROOT / path, self.root / path)
+        shutil.copyfile(ROOT / "dependencies/examples/go-serena.toml",
+                        self.root / "dependencies/dependencies.toml")
+        (self.root / "scripts/service-id.sh").write_text("echo agent")
+        fake = self.root / "podman"
+        fake.write_text('#!/bin/sh\necho "$TEST_MOUNTS"\n')
+        fake.chmod(0o700)
+        os.environ.pop("AGENT_GIT_CREDENTIALS")
+        os.environ.update(PATH=str(self.root) + ":" + os.environ["PATH"],
+                          CODEX_STATE_MOUNT_TYPE="bind", CODEX_STATE_MOUNT_SOURCE="volumes/codex/test",
+                          CODEX_NAMED_VOLUME="test", GIT_CREDENTIALS_DIR=str(self.external),
+                          AGENT_KNOWLEDGE="false")
+        mounts = [dict(Destination="/workspace", Source="projects"),
+                  dict(Destination="/root/.codex", Source="volumes/codex/test", Type="bind"),
+                  dict(Destination="/root/.config/git", Source=str(self.external), Type="bind", RW=False)]
+
+        def check():
+            os.environ["TEST_MOUNTS"] = json.dumps(mounts)
+            return subprocess.run(["bash", "scripts/check-agent-state.sh"], cwd=self.root,
+                                  text=True, capture_output=True)
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mounts[-1]["RW"] = True
+        self.assertIn("incorrect read-only Git", check().stderr)
+        mounts[-1]["RW"] = False
+        os.environ["GIT_CREDENTIALS_DIR"] = str(self.external.parent / "other")
+        self.assertIn("incorrect read-only Git", check().stderr)
+        os.environ["AGENT_GIT_CREDENTIALS"] = "false"
+        self.assertIn("disabled Git credentials", check().stderr)
 
     def test_overlay(self):
         data = {"agents": [{"id": "codex", "enabled": True}]}

@@ -5,7 +5,7 @@ import subprocess
 import sys
 import warnings
 
-from dependencies import git_directory, prepare_git
+from dependencies import check_volume_sources, git_directory, parse, prepare_git
 
 
 def update(directory, url, remove):
@@ -30,9 +30,10 @@ def update(directory, url, remove):
 
 if __name__ == "__main__":
     try:
+        check_volume_sources(parse())
         folder = git_directory()
         if not folder:
-            sys.exit("Set AGENT_GIT_CREDENTIALS=true first")
+            sys.exit("Set GIT_CREDENTIALS_DIR or enable AGENT_GIT_CREDENTIALS (remove explicit false)")
         update(folder, input("Exact HTTPS clone URL: ").strip(), sys.argv[1] == "git-credential-remove")
         print("Git credential store updated.")
     except (ValueError, EOFError, OSError, subprocess.CalledProcessError, getpass.GetPassWarning) as exc:

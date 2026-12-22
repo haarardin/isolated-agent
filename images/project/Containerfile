@@ -48,6 +48,7 @@ COPY .generated/agents-enabled.txt /opt/isolated-agent/agents-enabled.txt
 COPY .generated/codex-mcp.toml /opt/isolated-agent/codex-mcp.toml
 # Opt-in OpenCode V2 shares the existing MCP allowlist, without replacing Codex.
 COPY .generated/opencode-mcp.json /etc/opencode/opencode.json
+COPY config/git-credentials.conf /opt/isolated-agent/git-credentials.conf
 COPY scripts/serena-session.py /opt/isolated-agent/serena-session.py
 COPY --chmod=0755 scripts/workspace-project.sh /usr/local/bin/workspace-project
 COPY skills/knowledge-audit/ /etc/codex/skills/knowledge-audit/

@@ -6,13 +6,13 @@ cd "$(dirname "$0")/.."
 id="$(bash scripts/service-id.sh agent || true)"
 [[ -n "$id" ]] || exit 0
 mounts="$(podman inspect "$id" --format '{{json .Mounts}}')"
-codex_enabled="$(python3 scripts/dependencies.py agent-enabled --name codex)"
-opencode_enabled="$(python3 scripts/dependencies.py agent-enabled --name opencode)"
 python3 - "$mounts" "${PROJECT_DIR:-./workspace}" \
  "${CODEX_STATE_MOUNT_TYPE:?}" "${CODEX_STATE_MOUNT_SOURCE:?}" \
- "${CODEX_NAMED_VOLUME:?}" "$codex_enabled" "$opencode_enabled" <<'PY'
-import json, os, pathlib, sys, tomllib
-mounts, expected_path, expected_type, expected_source, expected_volume, codex_on, opencode_on = sys.argv[1:]
+ "${CODEX_NAMED_VOLUME:?}" <<'PY'
+import json, os, pathlib, sys
+sys.path.insert(0, "scripts")
+from dependencies import agent_enabled, check_volume_sources, git_directory, parse
+mounts, expected_path, expected_type, expected_source, expected_volume = sys.argv[1:]
 info = json.loads(mounts)
 if not isinstance(info, list):
     raise SystemExit("ERROR: invalid running agent mounts")
@@ -36,8 +36,13 @@ elif knowledge is not None:
     fail("disabled knowledge volume is still mounted")
 
 git_mount = by_dest.get("/root/.config/git")
-if os.environ.get("AGENT_GIT_CREDENTIALS") == "true":
-    expected_git = pathlib.Path("volumes/git") / os.environ["CODEX_PROJECT_KEY"]
+try:
+    manifest = parse()
+    check_volume_sources(manifest)
+    expected_git = git_directory()
+except (OSError, ValueError) as exc:
+    fail(str(exc))
+if expected_git is not None:
     if (not git_mount or git_mount.get("Type") != "bind"
             or git_mount.get("RW") is not False
             or os.path.realpath(git_mount.get("Source", "")) != str(expected_git.resolve())):
@@ -46,7 +51,7 @@ elif git_mount is not None:
     fail("disabled Git credentials are still mounted")
 
 codex = by_dest.get("/root/.codex")
-if codex_on == "true":
+if agent_enabled(manifest, "codex"):
     if codex is None:
         fail("enabled Codex state is not mounted")
     valid = (
@@ -63,10 +68,9 @@ elif codex is not None:
 
 opencode = by_dest.get("/root/.isolated-opencode")
 config = by_dest.get("/opt/isolated-agent/opencode-user.jsonc")
-if opencode_on == "true":
+if agent_enabled(manifest, "opencode"):
     if not opencode or not config:
         fail("enabled OpenCode state/config is missing")
-    manifest = tomllib.loads(pathlib.Path("dependencies/dependencies.toml").read_text())
     agent = next(a for a in manifest.get("agents", []) if a["id"] == "opencode")
     key = os.environ.get("CODEX_PROJECT_KEY", "")
     expected_state = pathlib.Path(agent["state"]["base"]) / key

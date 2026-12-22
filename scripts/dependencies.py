@@ -104,7 +104,8 @@ def check_step(step, where):
 
 
 GIT_TARGET = "/root/.config/git"
-PROTECTED_STATE_TARGETS = (GIT_TARGET, "/knowledge", "/root/.codex", "/workspace", "/root/.cache", "/tmp", "/run")
+GIT_IMAGE_CONFIG = "/opt/isolated-agent/git-credentials.conf"
+PROTECTED_STATE_TARGETS = (GIT_TARGET, GIT_IMAGE_CONFIG, "/knowledge", "/root/.codex", "/workspace", "/root/.cache", "/tmp", "/run")
 
 
 def mount_overlap(a, b):
@@ -383,15 +384,20 @@ def verify_opencode_user_config():
 
 # credential-store treats an absent path as a wildcard. Check the request
 # before forwarding it, even with useHttpPath enabled.
-GIT_CONFIG = r"""[credential]
-    useHttpPath = true
-    helper = "!f() { \
-        test x$1 = xget || return 0; \
-        request=$(cat); \
-        printf '%s\\n' \"$request\" | grep -q '^path=.' || return 0; \
-        printf '%s\\n' \"$request\" | git credential-store --file \"$HOME/.config/git/credentials\" get; \
-    }; f"
-"""
+GIT_CONFIG_FILE = ROOT / "config/git-credentials.conf"
+
+
+def external_git_directory():
+    value = os.environ.get("GIT_CREDENTIALS_DIR")
+    if not value:
+        return None
+    path = Path(value)
+    if (not path.is_absolute() or path.resolve() != path or str(path) != value.rstrip("/")
+            or any(c in value for c in "$:\\") or not value.isprintable()):
+        err("GIT_CREDENTIALS_DIR requires an absolute, non-symlink host path without Compose substitutions")
+    if path.is_relative_to(ROOT) or ROOT.is_relative_to(path):
+        err("GIT_CREDENTIALS_DIR must be outside the isolated-agent build context")
+    return path
 
 
 def workspace_volume(setting, name):
@@ -411,6 +417,14 @@ def workspace_volume(setting, name):
 
 
 def git_directory():
+    # An explicit opt-out always wins, including in an existing .env.
+    if os.environ.get("AGENT_GIT_CREDENTIALS") == "false":
+        return None
+    external = external_git_directory()
+    if external is not None:
+        if os.environ.get("AGENT_GIT_CREDENTIALS", "true") != "true":
+            err("AGENT_GIT_CREDENTIALS must be true or false")
+        return external
     return workspace_volume("AGENT_GIT_CREDENTIALS", "git")
 
 
@@ -422,17 +436,26 @@ def prepare_git(directory):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
         err("Git directory must be private and owned by the current user")
+    external = directory == external_git_directory()
+    allowed = {"credentials"} if external else {"config", "credentials"}
     for path in directory.iterdir():
-        if (path.name not in ("config", "credentials") or path.is_symlink()
+        if (path.name not in allowed or path.is_symlink()
                 or not path.is_file() or path.stat().st_nlink != 1
                 or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077):
             err("Unexpected or unsafe file in Git credential directory")
+    if external:
+        credentials = directory / "credentials"
+        if not credentials.exists():
+            credentials.touch(mode=0o600, exist_ok=False)
+        return
+    # Keep old containers and existing keyed stores usable without migration.
+    git_config = GIT_CONFIG_FILE.read_text()
     config = directory / "config"
     if not config.exists():
         with config.open("x") as stream:
             os.fchmod(stream.fileno(), 0o600)
-            stream.write(GIT_CONFIG)
-    elif config.read_text() != GIT_CONFIG:
+            stream.write(git_config)
+    elif config.read_text() != git_config:
         err("Unexpected Git helper config in credential directory")
 
 
@@ -447,6 +470,10 @@ def check_volume_sources(data):
         path = state_dir(item, project)
         if path is not None:
             sources.append(path)
+    external = external_git_directory()
+    if external is not None and any(external.is_relative_to(source) or source.is_relative_to(external)
+                                    for source in sources):
+        err("GIT_CREDENTIALS_DIR overlaps workspace or runtime state")
     for name, flag in (("git", "AGENT_GIT_CREDENTIALS"), ("knowledge", "AGENT_KNOWLEDGE")):
         base = (ROOT / "volumes" / name).resolve()
         protected = base.exists() or os.environ.get(flag) == "true"
@@ -574,12 +601,13 @@ def generate(data, folder=OUT):
                     "        target: /knowledge",
                     "        read_only: false"]
     if git_dir:
+        git_config = GIT_IMAGE_CONFIG if external_git_directory() else GIT_TARGET + "/config"
         compose += ["      - type: bind",
                     "        source: " + json.dumps(str(git_dir)),
                     "        target: " + GIT_TARGET,
                     "        read_only: true",
                     "    environment:",
-                    "      GIT_CONFIG_GLOBAL: " + GIT_TARGET + "/config",
+                    "      GIT_CONFIG_GLOBAL: " + git_config,
                     '      GIT_TERMINAL_PROMPT: "0"']
     mcp = ["# Generated MCP configuration"]
     opencode_servers = {}
@@ -678,6 +706,8 @@ def main():
                 err("Agent " + args.name + " is disabled; enable it in [[agents]] and rebuild")
             return 0
         if args.action == "validate":
+            check_volume_sources(data)
+            git_directory()
             print("Dependencies config valid")
             for warning in lsp_configuration_warnings(data):
                 print("WARNING:", warning, file=sys.stderr)
