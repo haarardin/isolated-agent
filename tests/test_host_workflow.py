@@ -67,6 +67,18 @@ class HostWorkflow(unittest.TestCase):
                 self.assertTrue((base / kind / key).is_dir())
             self.assertTrue((base / "git" / key / "config").is_file())
 
+    def test_setup_empty_extras_and_storage_retry(self):
+        self.copy(self.app)
+        groups = "go python node git http docs gstreamer archives media search build debug cpp node rust xml"
+        answers = ["inno-agent", str(self.workspace), str(self.workspace / "state"), "",
+                   str(self.workspace), "", "", "y", "n", "y", "y", "y", "y", groups, "", "y", "n"]
+        output = self.make("setup", answers="\n".join(answers) + "\n")
+        self.assertIn("Retry paths", output)
+        self.assertEqual(output.count("Extra Debian packages"), 1)
+        self.make("deps-validate")
+        profile = tomllib.loads((self.app / "dependencies/local.toml").read_text())
+        self.assertEqual(profile["apt"]["packages"].count("nodejs"), 1)
+
     def test_setup_external_data_survives_new_checkout(self):
         self.copy(self.app)
         (self.app / "config/toolsets.local.toml").write_text('voip = ["libopus-dev", "libpq-dev"]')

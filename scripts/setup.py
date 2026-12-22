@@ -92,22 +92,17 @@ def profile(groups, selected, extra, codex, opencode, serena):
     return "\n".join(result)
 
 
-def main():
-    env_file = ROOT / ".env"
-    local = ROOT / "dependencies/local.toml"
-    if any(p.exists() or p.is_symlink() for p in (env_file, local)):
-        raise ValueError("Existing .env or dependencies/local.toml preserved. Edit them and run make deps-validate.")
-    home = Path.home()
-    project = ask("Compose name", "dev-agent")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
-        raise ValueError("Invalid Compose name")
+def storage_settings(home):
+    # The outer Make computed these defaults before the workspace was selected.
+    for key in ("AGENT_DATA_DIR", "AGENT_NETWORK_NAME", "PROJECT_IMAGE", "CODEX_STATE_MOUNT_SOURCE", "CODEX_PROJECT_KEY", "AGENT_GIT_CREDENTIALS", "GIT_CREDENTIALS_DIR"):
+        os.environ.pop(key, None)
     paths = {}
     for key, default in (("PROJECT_DIR", home / "agent-projects"),
                          ("AGENT_DATA_DIR", "./volumes"),
                          ("GIT_CREDENTIALS_DIR", "./volumes/git")):
         path = ask(key + (" (- to disable)" if key.startswith("GIT") else ""), default)
         # Map local choices to the existing workspace-keyed storage mode.
-        if key != "PROJECT_DIR" and (ROOT / Path(path).expanduser()) == ROOT / default:
+        if key != "PROJECT_DIR" and (ROOT / Path(path).expanduser()) in (ROOT, ROOT / default):
             if key == "GIT_CREDENTIALS_DIR":
                 paths["AGENT_GIT_CREDENTIALS"] = "true"
             continue
@@ -120,6 +115,28 @@ def main():
     workspace = Path(paths["PROJECT_DIR"])
     if workspace.is_relative_to(ROOT) or ROOT.is_relative_to(workspace):
         raise ValueError("Use a workspace separate from isolated-agent")
+    os.environ.update(paths)
+    deps.data_root()
+    deps.git_directory()
+    return paths
+
+
+def main():
+    env_file = ROOT / ".env"
+    local = ROOT / "dependencies/local.toml"
+    if any(p.exists() or p.is_symlink() for p in (env_file, local)):
+        raise ValueError("Existing .env or dependencies/local.toml preserved. Edit them and run make deps-validate.")
+    home = Path.home()
+    project = ask("Compose name", "dev-agent")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
+        raise ValueError("Invalid Compose name")
+    while True:
+        try:
+            paths = storage_settings(home)
+            break
+        except ValueError as exc:
+            print(f"Storage: {exc}")
+            print("Retry paths. Press Enter for both storage locations to use ./volumes.")
     codex = yes("Codex")
     opencode = yes("OpenCode", not codex)
     serena = yes("Serena MCP")
@@ -130,14 +147,11 @@ def main():
     for name, packages in groups.items():
         print(f"{name:14} {' '.join(packages)}")
     selected = set(ask("Group names, space separated (- for none)", "go python search").split()) - {"-"}
-    extra = input("Extra Debian packages (space separated): ").split()
+    extra = input("Extra Debian packages (optional, space separated): ").split()
     content = profile(groups, selected, extra, codex, opencode, serena)
     settings = dict(COMPOSE_PROJECT_NAME=project, **paths, AGENT_RUNTIME="codex" if codex else "opencode",
                     AGENT_KNOWLEDGE=str(knowledge).lower(), SERENA_MULTI_PROJECT=str(multi).lower(),
                     AGENT_SUBNET="auto")
-    # The outer Make computed these defaults before the workspace was selected.
-    for key in ("AGENT_DATA_DIR", "AGENT_NETWORK_NAME", "PROJECT_IMAGE", "CODEX_STATE_MOUNT_SOURCE", "CODEX_PROJECT_KEY", "AGENT_GIT_CREDENTIALS", "GIT_CREDENTIALS_DIR"):
-        os.environ.pop(key, None)
     os.environ.update(settings)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "profile.toml"
@@ -147,7 +161,7 @@ def main():
     print(text, "Groups:", ", ".join(sorted(selected)), "Extra packages:", *extra)
     if not yes("Save .env and dependencies/local.toml"):
         return
-    workspace.mkdir(parents=True, exist_ok=True)
+    Path(paths["PROJECT_DIR"]).mkdir(parents=True, exist_ok=True)
     with local.open("x") as stream:
         stream.write(content)
     with env_file.open("x") as stream:
