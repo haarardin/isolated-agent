@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 
+from dependencies import check_git_mount
+
 PROJECT_LABELS = ("io.podman.compose.project", "com.docker.compose.project")
 SERVICE_LABELS = ("io.podman.compose.service", "com.docker.compose.service")
 PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -91,8 +93,7 @@ class Lifecycle:
             if (label(details, PROJECT_LABELS) == self.project and
                     label(details, SERVICE_LABELS)):
                 # Operate only on Compose-managed services for this project.
-                # Do not gate lifecycle on workspace or agent state mounts:
-                # those are validated when containers are created/recreated.
+                # Stopping must still work when credential settings changed.
                 identifier(details)
                 items.append(details)
         return items
@@ -170,6 +171,11 @@ class Lifecycle:
                 fail("saved container ID was replaced or moved to another project: " + row["id"])
             if (label(item, SERVICE_LABELS) or "") != row["service"]:
                 fail("saved container service label changed: " + row["id"])
+            if row["service"] == "agent":
+                try:
+                    check_git_mount(item.get("Mounts", []))
+                except (ValueError, OSError) as exc:
+                    fail(f"{exc}; checkpoint retained. Restore the previous settings or recreate the agent")
             st = status(item)
             if st not in ("running", "paused", "exited", "stopped", "created", "configured"):
                 fail(f"cannot start container {row['id']}: unexpected status {st}")

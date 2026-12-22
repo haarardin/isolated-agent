@@ -11,7 +11,7 @@ python3 - "$mounts" "${PROJECT_DIR:-./workspace}" \
  "${CODEX_NAMED_VOLUME:?}" <<'PY'
 import json, os, pathlib, sys
 sys.path.insert(0, "scripts")
-from dependencies import agent_enabled, check_volume_sources, git_directory, parse
+from dependencies import agent_enabled, check_volume_sources, check_git_mount, parse
 mounts, expected_path, expected_type, expected_source, expected_volume = sys.argv[1:]
 info = json.loads(mounts)
 if not isinstance(info, list):
@@ -35,21 +35,12 @@ if os.environ.get("AGENT_KNOWLEDGE") == "true":
 elif knowledge is not None:
     fail("disabled knowledge volume is still mounted")
 
-git_mount = by_dest.get("/root/.config/git")
 try:
     manifest = parse()
     check_volume_sources(manifest)
-    expected_git = git_directory()
+    check_git_mount(info)
 except (OSError, ValueError) as exc:
     fail(str(exc))
-if expected_git is not None:
-    if (not git_mount or git_mount.get("Type") != "bind"
-            or git_mount.get("RW") is not False
-            or os.path.realpath(git_mount.get("Source", "")) != str(expected_git.resolve())):
-        fail("missing or incorrect read-only Git credential mount")
-elif git_mount is not None:
-    fail("disabled Git credentials are still mounted")
-
 codex = by_dest.get("/root/.codex")
 if agent_enabled(manifest, "codex"):
     if codex is None:

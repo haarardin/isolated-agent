@@ -382,6 +382,14 @@ reset-example-db:
 network-check:
 	@bash scripts/network-check.sh
 
+# Do not open a new session on a container still exposing a previous store.
+# Keep stop, removal and diagnostics available for recovery.
+.PHONY: check-session-state
+check-session-state:
+	@bash scripts/check-agent-state.sh
+
+agent shell login codex opencode opencode-mcp opencode-serve remote-start remote-pair: check-session-state
+
 remote-start:
 	@bash scripts/remote-control.sh start
 

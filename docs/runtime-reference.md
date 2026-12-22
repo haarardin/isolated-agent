@@ -646,7 +646,11 @@ services of the configured COMPOSE_PROJECT_NAME** by project and service
 labels. Neither command inspects or validates the agent's workspace,
 Codex state or OpenCode state mounts. `make start` still verifies that
 every saved container ID exists and retains the same project/service
-labels before restarting anything. If an ID was removed/recreated
+labels before restarting anything. It also checks the agent's read-only Git
+credential mount and store permissions before starting any services. A changed
+or disabled store blocks resume and leaves the checkpoint intact. Use
+`make stop-agent` and `make recreate-agent` for planned mount changes.
+If an ID was removed/recreated
 externally, resolve the stale checkpoint before another lifecycle cycle.
 The checkpoint filename remains scoped to the current project key
 (which derives from COMPOSE_PROJECT_NAME and PROJECT_DIR), so run

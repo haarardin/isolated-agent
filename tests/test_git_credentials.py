@@ -100,6 +100,38 @@ class GitCredentials(unittest.TestCase):
         with self.assertRaises(ValueError):
             deps.prepare_tool_state({})
 
+    def test_validate_checks_existing_permissions_without_creating_store(self):
+        os.environ["GIT_CREDENTIALS_DIR"] = str(self.external)
+        def validate():
+            return subprocess.run([sys.executable, "-B", "scripts/dependencies.py", "validate"],
+                                  cwd=ROOT, text=True, capture_output=True)
+        self.assertEqual(validate().returncode, 0)
+        self.assertFalse(self.external.exists())
+        self.external.mkdir(mode=0o700)
+        path = self.external / "credentials"
+        path.write_text("private-test-value")
+        path.chmod(0o644)
+        result = validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("chmod 600", result.stderr)
+        self.assertNotIn("private-test-value", result.stderr)
+        path.chmod(0o600)
+        self.assertEqual(validate().returncode, 0)
+        (self.external / "unrelated").touch()
+        self.assertNotEqual(validate().returncode, 0)
+
+    def test_session_commands_block_stale_mounts(self):
+        import shutil
+        shutil.copyfile(ROOT / "Makefile", self.root / "Makefile")
+        (self.root / "scripts").mkdir()
+        shutil.copyfile(ROOT / "scripts/project-state.py", self.root / "scripts/project-state.py")
+        (self.root / "scripts/check-agent-state.sh").write_text("echo stale >&2; exit 1\n")
+        for command in ("agent", "remote-start", "remote-pair", "shell"):
+            with self.subTest(command=command):
+                result = subprocess.run(["make", command], cwd=self.root, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("stale", result.stderr)
+
     def test_running_mount_with_codex_only_profile(self):
         import json
         import shutil
@@ -118,6 +150,7 @@ class GitCredentials(unittest.TestCase):
                           CODEX_STATE_MOUNT_TYPE="bind", CODEX_STATE_MOUNT_SOURCE="volumes/codex/test",
                           CODEX_NAMED_VOLUME="test", GIT_CREDENTIALS_DIR=str(self.external),
                           AGENT_KNOWLEDGE="false")
+        self.external.mkdir(mode=0o700)
         mounts = [dict(Destination="/workspace", Source="projects"),
                   dict(Destination="/root/.codex", Source="volumes/codex/test", Type="bind"),
                   dict(Destination="/root/.config/git", Source=str(self.external), Type="bind", RW=False)]

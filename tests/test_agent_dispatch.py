@@ -96,6 +96,7 @@ class AgentDispatchTests(unittest.TestCase):
                 dest = checkout / source
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / source, dest)
+            (checkout / "scripts/check-agent-state.sh").write_text("exit 0\n")
             (checkout / "config").mkdir()
             (checkout / "dependencies").mkdir()
             (checkout / "workspace").mkdir()

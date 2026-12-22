@@ -432,18 +432,43 @@ def knowledge_directory():
     return workspace_volume("AGENT_KNOWLEDGE", "knowledge")
 
 
-def prepare_git(directory):
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
-        err("Git directory must be private and owned by the current user")
+def validate_git_store(directory):
+    """Inspect an existing store without creating files or reading any tokens."""
+    if (directory.is_symlink() or not directory.is_dir()
+            or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077):
+        err("Expected a private Git directory owned by the current user (chmod 700)")
     external = directory == external_git_directory()
     allowed = {"credentials"} if external else {"config", "credentials"}
     for path in directory.iterdir():
-        if (path.name not in allowed or path.is_symlink()
-                or not path.is_file() or path.stat().st_nlink != 1
+        if path.name not in allowed:
+            err("Unexpected Git directory entry; keep only " + " and ".join(sorted(allowed)))
+        if (path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1
                 or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077):
-            err("Unexpected or unsafe file in Git credential directory")
-    if external:
+            err("Expected a private, regular Git " + path.name + " file (chmod 600), without links")
+    config = directory / "config"
+    if not external and config.exists() and config.read_bytes() != GIT_CONFIG_FILE.read_bytes():
+        err("Unexpected Git helper config in credential directory")
+
+
+def check_git_mount(mounts):
+    """Check the saved bind before resuming the agent or opening a new session."""
+    expected = git_directory()
+    matches = [m for m in mounts if m.get("Destination") == GIT_TARGET]
+    if expected is None:
+        if matches:
+            err("disabled Git credentials are still mounted")
+        return
+    if (len(matches) != 1 or matches[0].get("Type") != "bind"
+            or matches[0].get("RW") is not False
+            or matches[0].get("Source") != str(expected)):
+        err("missing or incorrect read-only Git credential mount")
+    validate_git_store(expected)
+
+
+def prepare_git(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    validate_git_store(directory)
+    if directory == external_git_directory():
         credentials = directory / "credentials"
         if not credentials.exists():
             credentials.touch(mode=0o600, exist_ok=False)
@@ -455,8 +480,6 @@ def prepare_git(directory):
         with config.open("x") as stream:
             os.fchmod(stream.fileno(), 0o600)
             stream.write(git_config)
-    elif config.read_text() != git_config:
-        err("Unexpected Git helper config in credential directory")
 
 
 def check_volume_sources(data):
@@ -707,7 +730,9 @@ def main():
             return 0
         if args.action == "validate":
             check_volume_sources(data)
-            git_directory()
+            store = git_directory()
+            if store is not None and store.exists():
+                validate_git_store(store)
             print("Dependencies config valid")
             for warning in lsp_configuration_warnings(data):
                 print("WARNING:", warning, file=sys.stderr)
