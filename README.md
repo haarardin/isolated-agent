@@ -2,7 +2,7 @@
 
 Серверная среда для Codex и OpenCode в rootless Podman. Можно подключиться с телефона через Codex Remote Control или открыть терминал. Код остаётся в каталоге на сервере.
 
-[Установка](#quick-start) · [Git](#git) · [Телефон](#android) · [Работа с проектами](#projects) · [Документация](#knowledge) · [Журнал](#journal) · [Обновление](#upgrade) · [Диагностика](#diagnostics)
+[Установка](#quick-start) · [Пакеты Debian](#packages) · [Git](#git) · [Телефон](#android) · [Работа с проектами](#projects) · [Документация](#knowledge) · [Журнал](#journal) · [Обновление](#upgrade) · [Диагностика](#diagnostics)
 
 Инструкция ниже рассчитана на Debian 13, Codex, Go и Serena MCP. В примерах один агент работает с двумя репозиториями, `api` и `web`. Если агент уже установлен, начните с [обновления](#upgrade).
 
@@ -119,6 +119,72 @@ make login
 ```
 
 Проверьте состав зависимостей в `deps-plan`. Если проверка завершилась ошибкой, устраните её перед сборкой. После `make up` должны работать агент и прокси Squid. В `make login` пройдите авторизацию Codex по инструкции терминала. Повторный вход обычно нужен только при смене хранилища или истечении сессии.
+
+<a id="packages"></a>
+
+### Дополнительные пакеты и библиотеки Debian
+
+Пакеты устанавливаются в образ при сборке. В запущенном агенте корневая файловая система доступна только для чтения, поэтому `apt install` через `make shell` не сработает. Все проекты одного агента используют общий набор библиотек.
+
+**Для нескольких пакетов** добавьте или измените одну строку в `.env`. Имена разделяйте пробелами.
+
+```dotenv
+PROJECT_APT_PACKAGES=libopus-dev libssl-dev libpq-dev ffmpeg cmake
+```
+
+Эти пакеты устанавливаются в слое Project. Если библиотека нужна установочному скрипту на более раннем этапе, добавьте её в профиль зависимостей.
+
+**Для большого списка** откройте `dependencies/local.toml`, созданный мастером. Если вы используете стандартный профиль и локального файла ещё нет, скопируйте его командой `cp -n dependencies/dependencies.toml dependencies/local.toml`.
+
+Дополните существующий массив `packages` в секции `[apt]`. Сохраните прежние пакеты и остальные секции. Не создавайте вторую секцию `[apt]`. Пример для SIP, WebRTC и GStreamer:
+
+```toml
+[apt]
+packages = [
+    # Сборка
+    "build-essential", "pkg-config", "cmake",
+    # SIP, WebRTC и кодеки
+    "libsofia-sip-ua-dev", "libsrtp2-dev", "libnice-dev", "libopus-dev", "libvpx-dev",
+    # FFmpeg и GStreamer
+    "ffmpeg", "libavcodec-dev", "libavformat-dev", "libswresample-dev",
+    "gstreamer1.0-tools", "gstreamer1.0-plugins-good",
+    "libgstreamer1.0-dev", "libgstreamer-plugins-base1.0-dev",
+]
+```
+
+**Для локального DEB или скрипта** добавьте в `dependencies/local.toml` нужный блок `[[install]]`. Замените имена файлов и команду проверки на свои. Используйте только проверенные файлы, поскольку при сборке они выполняются с правами root внутри образа.
+
+```toml
+# Файл dependencies/packages/my-library.deb
+[[install]]
+type = "deb"
+file = "my-library.deb"
+
+# Файл dependencies/scripts/install-my-tool.sh
+[[install]]
+type = "script"
+file = "install-my-tool.sh"
+verify = ["my-tool --version"]
+```
+
+Сборка остановится, если команда `verify` вернёт ошибку. Подробнее об [установке из архивов и порядке шагов](docs/dependencies.md#install-steps).
+
+**Как применить изменения на работающей онлайн-установке**
+
+Из корня isolated-agent выполните:
+
+```bash
+make deps-validate && make build-project
+```
+
+Проверка профиля не гарантирует наличие пакетов в репозиториях Debian. Если сборка прошла успешно, завершите активные задачи агента и замените контейнер:
+
+```bash
+make recreate-agent
+make doctor
+```
+
+Если пользовались Remote Control, выполните `make remote-start`. Для проверки установленных пакетов откройте `make shell` и внутри контейнера выполните, например, `dpkg-query -W libopus-dev ffmpeg`.
 
 <a id="git"></a>
 

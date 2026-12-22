@@ -12,14 +12,17 @@ The legacy Codex image target is available for manually reproducing earlier
 builds, but `make build` does **not** depend on it. Serena remains an optional
 `[[agent_tools]]` MCP dependency, separate from coding runtimes.
 
-All installation steps live in dependencies/dependencies.toml.
+The active TOML profile defines the Dependencies layer. For extra Debian
+packages in the final Project layer, set `PROJECT_APT_PACKAGES` in `.env`.
+See [package examples and rebuild commands](../README.md#packages).
 The host generator is Python 3.11+ standard library (tomllib); all
 installations happen as root during Podman image builds, never on the host.
 
 ## Files
 
 dependencies/
-  dependencies.toml    # Only file loaded by default
+  dependencies.toml    # Default profile
+  local.toml           # Optional full replacement
   scripts/             # Local shell installers, opt-in by TOML reference
   packages/            # Local .deb, .tar.gz, .tar.xz, .tar, .tgz, .zip
   files/               # Explicit supporting files for installer steps
