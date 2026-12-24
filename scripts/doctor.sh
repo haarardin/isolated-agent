@@ -68,6 +68,20 @@ test "$(pwd -P)" = /workspace || {
 test -w /workspace || { echo "ERROR: workspace not writable" >&2; exit 1; }
 test -w /root/.cache || { echo "ERROR: build cache not writable" >&2; exit 1; }
 
+# Check the actual exec process. A writable root alone does not let
+# apt switch to _apt or dpkg restore package ownership and metadata.
+caps=$(sed -n "s/^CapEff:[[:space:]]*//p" /proc/self/status)
+case "$caps" in
+    ""|*[!0-9a-fA-F]*) echo "ERROR: Cannot read effective capabilities" >&2; exit 1 ;;
+esac
+# Linux capability bits: CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETGID, SETUID, SETFCAP.
+expected=0
+if [ "$1" = true ]; then expected=$((0x800000db)); fi
+if [ "$((0x$caps))" -ne "$expected" ]; then
+    echo "ERROR: Unexpected agent CapEff=$caps for AGENT_ALLOW_PACKAGE_INSTALL=$1. Run make recreate-agent." >&2
+    exit 1
+fi
+
 mode=read-only
 if probe=$(mktemp /.isolated-agent-doctor.XXXXXXXX 2>/dev/null); then
     rm -f "$probe"
