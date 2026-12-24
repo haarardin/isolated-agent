@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 
-from dependencies import check_git_mount
+from dependencies import check_git_mount, package_install_enabled
 
 PROJECT_LABELS = ("io.podman.compose.project", "com.docker.compose.project")
 SERVICE_LABELS = ("io.podman.compose.service", "com.docker.compose.service")
@@ -173,6 +173,9 @@ class Lifecycle:
                 fail("saved container service label changed: " + row["id"])
             if row["service"] == "agent":
                 try:
+                    readonly = (item.get("HostConfig") or {}).get("ReadonlyRootfs")
+                    if readonly is not None and readonly == package_install_enabled():
+                        raise ValueError("Root filesystem mode changed; run make recreate-agent")
                     check_git_mount(item.get("Mounts", []))
                 except (ValueError, OSError) as exc:
                     fail(f"{exc}; checkpoint retained. Restore the previous settings or recreate the agent")

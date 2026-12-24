@@ -68,15 +68,19 @@ test "$(pwd -P)" = /workspace || {
 test -w /workspace || { echo "ERROR: workspace not writable" >&2; exit 1; }
 test -w /root/.cache || { echo "ERROR: build cache not writable" >&2; exit 1; }
 
-if touch /isolated-agent-doctor-root-write-test 2>/dev/null; then
-    rm -f /isolated-agent-doctor-root-write-test || true
-    echo "ERROR: container root filesystem writable" >&2
-    exit 1
+mode=read-only
+if probe=$(mktemp /.isolated-agent-doctor.XXXXXXXX 2>/dev/null); then
+    rm -f "$probe"
+    mode=writable
 fi
+case "$1:$mode" in
+    true:writable|false:read-only) ;;
+    *) echo "ERROR: root filesystem is $mode with AGENT_ALLOW_PACKAGE_INSTALL=$1. Run make recreate-agent." >&2; exit 1 ;;
+esac
 
 printf "Project root:     /workspace\n"
 printf "Workspace:        writable\n"
-printf "Root filesystem:  read-only\n"
+printf "Root filesystem:  %s\n" "$mode"
 
 if [ -f /workspace/AGENTS.md ]; then
     printf "Project AGENTS:   present\n"
@@ -91,4 +95,4 @@ fi
 
 bash /usr/local/bin/isolated-agent-tool-lsp-runtime check
 printf "Runtime doctor:   OK\n"
-'
+' sh "${AGENT_ALLOW_PACKAGE_INSTALL-false}"
