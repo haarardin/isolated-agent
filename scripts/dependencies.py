@@ -678,15 +678,15 @@ def generate(data, folder=OUT):
                     "        target: " + GIT_TARGET,
                     "        read_only: " + ("false" if workspace_child(git_dir) else "true")]
         env.update(GIT_CONFIG_GLOBAL=git_config, GIT_TERMINAL_PROMPT="0")
+    rewrite = ""
     host = os.environ.get("GIT_HTTPS_HOST", "")
     if host:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", host):
             err("GIT_HTTPS_HOST expects a hostname only")
         prefixes = [f"git@{host}:", f"ssh://git@{host}/", f"ssh://git@{host}:22/"]
-        env["GIT_CONFIG_COUNT"] = str(len(prefixes))
-        for i, prefix in enumerate(prefixes):
-            env[f"GIT_CONFIG_KEY_{i}"] = f"url.https://{host}/.insteadOf"
-            env[f"GIT_CONFIG_VALUE_{i}"] = prefix
+        # Codex can filter Git's numbered KEY variables while retaining COUNT.
+        rewrite = f'[url "https://{host}/"]\n' + "".join(f"    insteadOf = {prefix}\n" for prefix in prefixes)
+    (folder / "git-rewrite.conf").write_text(rewrite)
     if env:
         if not any(line == "  agent:" for line in compose):
             compose.append("  agent:")

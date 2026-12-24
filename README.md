@@ -212,7 +212,7 @@ GIT_CREDENTIALS_DIR=/home/harardin/projects/inno/git
 GIT_HTTPS_HOST=gitlab.example.com
 ```
 
-Внутри агента Git применяет `url.insteadOf` к `git@HOST:group/repo.git`, `ssh://git@HOST/group/repo.git` и `ssh://git@HOST:22/group/repo.git`. Используется HTTPS на том же сервере. Настройки на хосте и файлы `.git/config` остаются прежними. Для отключения уберите переменную и пересоздайте агент. Доступ к серверу через прокси по HTTPS нужен и при наличии VPN.
+Внутри агента Git применяет `url.insteadOf` к `git@HOST:group/repo.git`, `ssh://git@HOST/group/repo.git` и `ssh://git@HOST:22/group/repo.git`. Используется HTTPS на том же сервере. Настройки на хосте и файлы `.git/config` остаются прежними. Правила входят в системную конфигурацию Git образа Project. Для отключения уберите переменную, выполните `make build-project && make recreate-agent`. Доступ к серверу через прокси по HTTPS нужен и при наличии VPN.
 
 После обновления с предыдущей версии выполните:
 
@@ -225,7 +225,7 @@ make lsp-doctor PROJECT=sipprojects/server
 make agent PROJECT=sipprojects/server
 ```
 
-Команда `make git-credential-all` покажет уникальные HTTPS-адреса origin выбранного домена. Проверьте список, подтвердите и введите логин и токен один раз. Для разных токенов используйте `make git-credential` отдельно для каждого HTTPS-адреса. При смене только домена достаточно `make recreate-agent`.
+Команда `make git-credential-all` покажет уникальные HTTPS-адреса origin выбранного домена. Проверьте список, подтвердите и введите логин и токен один раз. Для разных токенов используйте `make git-credential` отдельно для каждого HTTPS-адреса. При смене домена выполните `make build-project && make recreate-agent`.
 
 Поиск останавливается на корне репозитория и пропускает символические ссылки, скрытые каталоги, хранилища агента, `node_modules`, `vendor`, `build`, `dist`, `target` и `__pycache__`. Вложенные `go.mod` внутри репозитория отдельных проектов не создают. Для команд `knowledge-*` используйте тот же полный относительный путь. Например, `sipdeps/base-images` и `sipprojects/base-images` получают отдельные каталоги `sipdeps@base-images` и `sipprojects@base-images`.
 

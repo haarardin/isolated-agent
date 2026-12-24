@@ -319,11 +319,13 @@ deps-validate preflight build up doctor: ; @echo "identity $(AGENT_NETWORK_NAME)
             with tempfile.TemporaryDirectory() as tmp:
                 ops.deps.generate(ops.deps.parse(), Path(tmp))
                 overlay = (Path(tmp) / "compose.tools.yaml").read_text()
-        import json
-        for line in overlay.splitlines():
-            if line.strip().startswith("GIT_CONFIG_") and "GLOBAL" not in line:
-                key, value = line.strip().split(": ", 1)
-                self.env[key] = json.loads(value)
+                rewrite = self.root / "git-rewrite.conf"
+                shutil.copyfile(Path(tmp) / rewrite.name, rewrite)
+        for key in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"):
+            self.assertNotIn(key, overlay)
+        self.env["GIT_CONFIG_SYSTEM"] = str(self.root / "gitconfig")
+        subprocess.run(["git", "config", "--system", "--add", "include.path", str(rewrite)],
+                       env=self.env, check=True)
         def run(*args, ok=True):
             proc = subprocess.run(["bash", "-c", script, "workspace-project", *args],
                                   env=self.env, text=True, capture_output=True)

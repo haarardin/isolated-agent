@@ -27,7 +27,7 @@ fi
   fail 'expected a Git checkout in /workspace (specify PROJECT for a child repository)'
 dest=$storage/$name
 [[ ! -L $dest ]] || fail 'refusing a symlinked project directory'
-head=$(git -C "$repo" rev-parse --verify 'HEAD^{commit}') || fail 'commit the project first'
+head=$(git -C "$repo" rev-parse --verify 'HEAD^{commit}') || fail 'cannot read HEAD; check Git errors above or create the first commit'
 
 status() {
   local inventory=$dest state
@@ -179,6 +179,7 @@ if [[ $1 == prepare || $1 == generate || $1 == publish ]]; then
   if [[ $1 == generate ]]; then
     command -v codex >/dev/null || fail 'knowledge generation requires Codex'
     codex exec -C "$repo" "\$knowledge-init $project — use /etc/codex/skills/knowledge-init/SKILL.md for commit $head. Publish the initial documentation. Do not start another Codex process." </dev/null
+    [[ -d $generated ]] || fail 'Codex did not publish documentation; see session output above'
     check_snapshot
     [[ $snapshot == "$head" ]] || fail 'Codex did not publish the requested commit'
     check_source
