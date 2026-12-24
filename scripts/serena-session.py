@@ -40,8 +40,8 @@ def main():
         # stdout, signals and normal session cleanup under one PID.
         sys.argv = sys.argv[1:]
         cwd = Path.cwd()
-        if cwd.parent == Path("/workspace") and (cwd / ".git").exists():
-            subprocess.run(["/usr/local/bin/workspace-project", "path", cwd.name],
+        if Path("/workspace") in cwd.parents and (cwd / ".git").exists():
+            subprocess.run(["/usr/local/bin/workspace-project", "path", str(cwd.relative_to("/workspace"))],
                            stdout=subprocess.DEVNULL, check=True)
             sys.argv.append("--project=" + str(cwd))
         runpy.run_path(sys.argv[0], run_name="__main__")

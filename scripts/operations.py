@@ -161,7 +161,7 @@ def doctor():
     elif not projects:
         print("  /workspace (no child checkouts)")
     for path in (projects or "").splitlines():
-        if not re.fullmatch(r"/workspace/[a-zA-Z0-9][a-zA-Z0-9_.-]*", path):
+        if not re.fullmatch(r"/workspace/[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)*", path):
             raise ValueError("Invalid workspace listing")
         print(" ", path)
         if valid and ENV.get("CHECK_GIT") == "true":

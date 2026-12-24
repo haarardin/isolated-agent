@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Resolve a direct Git checkout in the running container. No global selection.
+# Resolve a Git checkout in the running container. No global selection.
 set -euo pipefail
 workspace=/workspace
 
 is_project() {
   local LC_ALL=C
-  [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && -d $workspace/$1 && ! -L $workspace/$1 &&
+  [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$ && -d $workspace/$1 && ! -L $workspace/$1 &&
+     $(realpath -e -- "$workspace/$1") == "$workspace/$1" &&
      ! -L $workspace/$1/.serena && ! -L $workspace/$1/.serena/memories &&
      -e $workspace/$1/.git && ! -L $workspace/$1/.git ]] &&
     [[ $(git -C "$workspace/$1" rev-parse --show-toplevel 2>/dev/null) == "$workspace/$1" ]]
@@ -57,15 +58,36 @@ case ${1:-} in
       fi
     fi
     ;;
-  list)
-    for path in "$workspace"/*; do
-      if is_project "${path##*/}"; then printf '%s\n' "$path"; fi
-    done
+  list|origins)
+    action=$1
+    scan() {
+      local path name
+      for path in "$1"/*; do
+        [[ -d $path && ! -L $path ]] || continue
+        name=${path#"$workspace"/}
+        case "${path##*/}" in
+          node_modules|vendor|build|dist|target|__pycache__) continue ;;
+        esac
+        [[ $name != agent-data && $name != git && $name != "${AGENT_DATA_REL:-}" &&
+           $name != "${AGENT_GIT_REL:-}" ]] || continue
+        if [[ -e $path/.git || -L $path/.git ]]; then
+          is_project "$name" || continue
+          if [[ $action == list ]]; then
+            printf '%s\n' "$path"
+          else
+            git -C "$path" remote get-url origin 2>/dev/null || true
+          fi
+        else
+          scan "$path"
+        fi
+      done
+    }
+    scan "$workspace"
     ;;
   path|run)
     name=${2:-}
     if ! is_project "$name"; then
-      echo "Expected a direct Git checkout under /workspace. Run workspace-project list." >&2
+      echo "Expected a Git checkout under /workspace. Run workspace-project list." >&2
       exit 2
     fi
     if [[ $1 == path ]]; then printf '%s\n' "$workspace/$name"; exit 0; fi

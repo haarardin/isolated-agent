@@ -126,6 +126,7 @@ help:
 	  'make remote-doctor  Safe daemon/network diagnostics' \
 	  'make network-check Test rootless network isolation' \
 	  'make network-info  Inspect assigned project network' \
+	  'make git-credential-all              Store a shared login for matching GIT_HTTPS_HOST origins' \
 	  'make git-credential / git-credential-remove   Manage one HTTPS token on the host' \
 	  'make projects                       List Git checkouts inside the agent' \
 	  'make agent PROJECT=name             Start in one checkout' \
@@ -186,8 +187,9 @@ knowledge-init knowledge-generate knowledge-status knowledge-plan knowledge-upda
 	@bash scripts/check-agent-state.sh
 	@$(COMPOSE) exec -T agent knowledge $(@:knowledge-%=%) "$${PROJECT:-.}"
 
-.PHONY: git-credential git-credential-remove
-git-credential git-credential-remove:
+export GIT_HTTPS_HOST
+.PHONY: git-credential git-credential-remove git-credential-all
+git-credential git-credential-remove git-credential-all:
 	@python3 -B scripts/git-credential.py $@
 
 memory-info:

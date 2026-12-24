@@ -104,7 +104,8 @@ make agent PROJECT=api
 
 `make agent opencode PROJECT=api` works with an enabled OpenCode runtime.
 Use the example's `--option=value` syntax for any extra Serena arguments.
-The selector checks direct Git directories inside the running agent, rejects
+Use the workspace-relative path for nested checkouts, e.g. `make agent PROJECT=sipprojects/server`.
+The selector checks Git directories inside the running agent, rejects
 symlinked checkouts, .git, .serena and .serena/memories and starts the client in the requested checkout. Without PROJECT,
 the client still starts at /workspace. The LSP probe requires a name in
 multi-project mode. Existing test and integration recipes still use the
@@ -118,7 +119,7 @@ The global Codex instructions describe this sequence. With a custom
 AGENTS template or OpenCode, include the same instructions in your policy.
 
 The generated Codex and OpenCode commands remove the fixed parent project.
-If Serena starts in a direct Git checkout, the launcher selects it.
+If Serena starts at a Git checkout root under `/workspace`, the launcher selects it.
 Otherwise it waits for `activate_project`. Verify the path in the activation
 response. One stdio server works on one repository at a time. Switch
 sequentially within it. Different stdio processes can work concurrently.

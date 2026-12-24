@@ -17,9 +17,10 @@ if [[ $project == . ]]; then
   repo=$workspace
   name=_root
 else
-  [[ $project =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail 'expected a direct repository directory name'
+  [[ $project =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$ ]] || fail 'expected a relative checkout path'
   repo=$workspace/$project
-  name=$project
+  [[ $(realpath -e -- "$repo") == "$repo" ]] || fail 'invalid or linked checkout path'
+  name=${project//\//@}
 fi
 [[ -d $storage && ! -L $storage ]] || fail 'enable AGENT_KNOWLEDGE and recreate the agent'
 [[ -d $repo && ! -L $repo && -e $repo/.git && ! -L $repo/.git ]] ||

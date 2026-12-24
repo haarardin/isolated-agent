@@ -92,7 +92,7 @@ def latest(root, paths=None):
         if not header.startswith("<!-- ") or not header.endswith(" -->"):
             raise ValueError("invalid journal header")
         note = json.loads(header[5:-4], object_pairs_hook=unique_fields)
-        project = "." if root.name == "_root" else root.name
+        project = "." if root.name == "_root" else root.name.replace("@", "/")
         if (note["project"] != project or not isinstance(note["title"], str)
                 or not isinstance(note["tags"], list) or not all(isinstance(t, str) for t in note["tags"])
                 or note["kind"] != kind or note["id"] != slug or note["revision"] != len(versions)

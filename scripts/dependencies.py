@@ -667,15 +667,32 @@ def generate(data, folder=OUT):
                     "        source: " + json.dumps(str(knowledge)),
                     "        target: /knowledge",
                     "        read_only: false"]
+    env = {}
+    for key, path in (("AGENT_DATA_REL", data_root()), ("AGENT_GIT_REL", external_git_directory())):
+        if path and workspace_child(path):
+            env[key] = str(path.relative_to((ROOT / os.environ["PROJECT_DIR"]).resolve()))
     if git_dir:
         git_config = GIT_IMAGE_CONFIG if external_git_directory() else GIT_TARGET + "/config"
         compose += ["      - type: bind",
                     "        source: " + json.dumps(str(git_dir)),
                     "        target: " + GIT_TARGET,
-                    "        read_only: " + ("false" if workspace_child(git_dir) else "true"),
-                    "    environment:",
-                    "      GIT_CONFIG_GLOBAL: " + git_config,
-                    '      GIT_TERMINAL_PROMPT: "0"']
+                    "        read_only: " + ("false" if workspace_child(git_dir) else "true")]
+        env.update(GIT_CONFIG_GLOBAL=git_config, GIT_TERMINAL_PROMPT="0")
+    host = os.environ.get("GIT_HTTPS_HOST", "")
+    if host:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", host):
+            err("GIT_HTTPS_HOST expects a hostname only")
+        prefixes = [f"git@{host}:", f"ssh://git@{host}/", f"ssh://git@{host}:22/"]
+        env["GIT_CONFIG_COUNT"] = str(len(prefixes))
+        for i, prefix in enumerate(prefixes):
+            env[f"GIT_CONFIG_KEY_{i}"] = f"url.https://{host}/.insteadOf"
+            env[f"GIT_CONFIG_VALUE_{i}"] = prefix
+    if env:
+        if not any(line == "  agent:" for line in compose):
+            compose.append("  agent:")
+        compose.append("    environment:")
+        for key, value in env.items():
+            compose.append("      " + key + ": " + (value if key == "GIT_CONFIG_GLOBAL" else json.dumps(value)))
     mcp = ["# Generated MCP configuration"]
     opencode_servers = {}
     for tool in enabled(data):

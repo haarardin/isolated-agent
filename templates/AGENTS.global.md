@@ -72,6 +72,7 @@ or superseded decision is historical evidence. Never record work silently.
 
 ## Multiple Git checkouts
 
+Use the full workspace-relative path (e.g. sipprojects/server) as NAME for all project and knowledge commands. Never scan agent-data or credential stores.
 For tasks in a child checkout, resolve the exact directory with
 `workspace-project path NAME`. Use `workspace-project list` only if needed.
 Read that checkout's AGENTS.md before editing. Run shell commands in its

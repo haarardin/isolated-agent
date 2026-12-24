@@ -55,6 +55,18 @@ class KnowledgeTests(unittest.TestCase):
         git("commit", "-m", "initial")
         return git
 
+    def test_nested_names_do_not_collide(self):
+        for parent in ("sipdeps", "sipprojects"):
+            (self.workspace / parent).mkdir()
+            project = parent + "/base-images"
+            self.repo(project)
+            self.cli("init", project)
+            self.cli("status", project)
+            manifest = self.storage / (parent + "@base-images") / "manifest.json"
+            self.assertEqual(json.loads(manifest.read_text())["project"], project)
+        (self.workspace / "alias").symlink_to(self.workspace / "sipdeps")
+        self.cli("init", "alias/base-images", ok=False)
+
     def test_inventory_and_repeated_init(self):
         git = self.repo("api")
         self.assertIn("Not initialized", self.cli("status", "api"))

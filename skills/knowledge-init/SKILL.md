@@ -1,11 +1,11 @@
 ---
 name: knowledge-init
-description: Generate the initial, source-backed technical documentation for one isolated-agent Git checkout on explicit request. Use a direct checkout name or a dot for the workspace repository.
+description: Generate the initial, source-backed technical documentation for one isolated-agent Git checkout on explicit request. Use a workspace-relative checkout path or a dot for the workspace repository.
 ---
 
 # Document a single project
 
-1. Resolve the requested direct child with `workspace-project path NAME`.
+1. Resolve the requested checkout with `workspace-project path NAME`.
    Use `.` only for a Git repository rooted at /workspace itself.
    When no argument was given, infer the current checkout only if unambiguous.
    Otherwise use `workspace-project list` and ask which one. Do not iterate over projects.

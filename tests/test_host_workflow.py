@@ -309,3 +309,54 @@ deps-validate preflight build up doctor: ; @echo "identity $(AGENT_NETWORK_NAME)
         self.assertIn("exec\n-T\nagent\nworkspace-project\nadd\nhttps://example.org/org/backend.git\nbackend", result)
         self.make("project-add", "URL=https://name:secret@example.org/org/api", ok=False)
         self.make("project-add", "URL=https://example.org/x/y", "PROJECT=../x", ok=False)
+
+    def test_nested_git_and_https(self):
+        self.workspace.mkdir()
+        script = (ROOT / "scripts/workspace-project.sh").read_text().replace(
+            "workspace=/workspace", f"workspace={self.workspace}")
+        host = "git.example.org"
+        with mock.patch.dict(os.environ, GIT_HTTPS_HOST=host):
+            with tempfile.TemporaryDirectory() as tmp:
+                ops.deps.generate(ops.deps.parse(), Path(tmp))
+                overlay = (Path(tmp) / "compose.tools.yaml").read_text()
+        import json
+        for line in overlay.splitlines():
+            if line.strip().startswith("GIT_CONFIG_") and "GLOBAL" not in line:
+                key, value = line.strip().split(": ", 1)
+                self.env[key] = json.loads(value)
+        def run(*args, ok=True):
+            proc = subprocess.run(["bash", "-c", script, "workspace-project", *args],
+                                  env=self.env, text=True, capture_output=True)
+            self.assertEqual(proc.returncode == 0, ok, proc.stderr)
+            return proc.stdout.splitlines()
+        paths = ["sipdeps/base-images", "sipprojects/base-images", "sipprojects/server"]
+        for name in paths + ["git/private", "agent-data/private", "vendor/ignored"]:
+            repo = self.workspace / name
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            url = ("ssh://git@git.example.org/" if name.startswith("sipdeps") else "git@git.example.org:") + name + ".git"
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", url], check=True)
+        (self.workspace / "alias").symlink_to(self.workspace / "sipprojects")
+        self.assertEqual(run("list"), [str(self.workspace / n) for n in paths])
+        self.assertEqual(run("origins"), [f"https://{host}/{n}.git" for n in paths])
+        self.assertEqual(run("run", paths[2], "pwd"), [str(self.workspace / paths[2])])
+        for bad in ("alias/server", "../server", "sipprojects/../sipprojects/server"):
+            run("path", bad, ok=False)
+        self.assertIn("git@git.example.org:", (self.workspace / paths[2] / ".git/config").read_text())
+        cred = module("git-credential")
+        self.assertEqual(cred.matching_urls(host, "https://other.example/team/api.git\n" + "\n".join(run("origins"))),
+                         run("origins"))
+
+    def test_bulk_credentials_one_prompt(self):
+        cred = module("git-credential")
+        urls = [f"https://git.example.org/team/repo{i}.git" for i in range(20)]
+        result = subprocess.CompletedProcess([], 0, "\n".join(urls + [urls[0], "https://other.example/org/x"]))
+        original = subprocess.run
+        def run(args, **kw):
+            return result if args[0] == "bash" else original(args, **kw)
+        with mock.patch.dict(os.environ, GIT_HTTPS_HOST="git.example.org", GIT_CREDENTIALS_DIR=str(self.git)), \
+                mock.patch.object(cred.subprocess, "run", run), mock.patch("builtins.input", return_value="y"), \
+                mock.patch("builtins.print"), mock.patch.object(cred, "ask_pair", return_value=("alice", "dummy")) as ask:
+            cred.bulk(self.git)
+            ask.assert_called_once()
+        entries = (self.git / "credentials").read_text().splitlines()
+        self.assertCountEqual(entries, [url.replace("https://", "https://alice:dummy@") for url in urls])

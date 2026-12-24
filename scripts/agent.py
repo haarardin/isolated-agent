@@ -53,8 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         command = select_agent(runtime)
         project = os.environ.get("PROJECT", ".")
         if project != ".":
-            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", project):
-                raise ValueError("PROJECT must name a direct checkout under /workspace")
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)*", project):
+                raise ValueError("PROJECT must name a checkout under /workspace")
             command = ["workspace-project", "run", project, *command]
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

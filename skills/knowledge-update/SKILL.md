@@ -28,7 +28,7 @@ description: On explicit request, update an existing isolated-agent documentatio
    If a language is unsupported or Serena is absent, use scoped Git searches
    and report this limitation. Check related_by_symbol as hints. For unmapped
    files check new features, dependencies, tests and architectural effects.
-5. Read only relevant existing pages under /knowledge/NAME/generated
+5. Read only relevant existing pages under /knowledge/NAME/generated (replace slashes in NAME with @ for this storage path only)
    (use _root for dot). Use knowledge search for discovery. Do not load all
    old bodies or rewrite unrelated topics. Follow the initial documentation
    style and language. Preserve verified invariants. Cite regular tracked
