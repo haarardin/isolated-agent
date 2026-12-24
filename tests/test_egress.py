@@ -16,7 +16,7 @@ class Egress(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         (self.root / "scripts").mkdir()
-        for name in ("prepare-web.sh", "squid_policy.py", "render-blocklist.py", "reconcile-egress.sh"):
+        for name in ("prepare-web.sh", "squid_policy.py", "render-blocklist.py", "reconcile-egress.sh", "check-squid-files.sh"):
             shutil.copy(ROOT / "scripts" / name, self.root / "scripts")
         shutil.copytree(ROOT / "config", self.root / "config")
         (self.root / ".state").mkdir()
@@ -74,3 +74,32 @@ class Egress(unittest.TestCase):
             output = subprocess.check_output(["bash", "scripts/reconcile-egress.sh", mode],
                                              cwd=self.root, text=True, env=dict(self.env, NETS=json.dumps(nets)))
             self.assertEqual(output.splitlines(), expected)
+
+    def test_verify_detects_stale_policy_without_replacing_files(self):
+        self.render(SQUID_BLOCK="10.9.9.0/24")
+        podman = self.root / "podman"
+        podman.write_text('#!/bin/sh\ncat ".state/${4##*/}"\n')
+        podman.chmod(0o755)
+        files = [self.root / ".state" / name for name in ("squid.conf", "blocked-cidrs.txt")]
+        before = [(p.stat().st_ino, p.read_bytes()) for p in files]
+        for settings, valid in ((dict(SQUID_BLOCK="10.9.9.0/24"), True),
+                                (dict(SQUID_ALLOW="10.9.9.0/24"), False),
+                                (dict(BLOCK_CIDRS="10.1.1.1"), False)):
+            result = subprocess.run(["bash", "scripts/prepare-web.sh", "--verify", "squid"],
+                                    cwd=self.root, env=dict(self.env, **settings),
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, valid, result.stderr)
+        self.render(False, SQUID_ALLOW="foo.test", BLOCK_CIDRS="10.1.1.1")
+        self.render(SQUID_BLOCK="10.9.9.0/24")
+        self.assertEqual(before, [(p.stat().st_ino, p.read_bytes()) for p in files])
+
+    def test_bad_inspection_does_not_remove_agent(self):
+        (self.root / "scripts/service-id.sh").write_text('echo "$1"\n')
+        (self.root / "scripts/remove-service.sh").write_text('touch removed\n')
+        podman = self.root / "podman"
+        podman.write_text('#!/bin/sh\necho null\n')
+        podman.chmod(0o755)
+        result = subprocess.run(["bash", "scripts/reconcile-egress.sh", "offline"],
+                                cwd=self.root, env=self.env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "removed").exists())

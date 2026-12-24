@@ -13,18 +13,18 @@ if [[ "${AGENT_NETWORK_MODE:-squid}" == direct && "$nets" == *"${COMPOSE_PROJECT
   echo "Direct Internet reachable. Host and LAN access is unrestricted."
   exit 0
 fi
-network="$(python3 -c 'import json,sys; o=json.loads(sys.argv[1]); assert len(o)==1,"Agent must have exactly one network"; print(next(iter(o)))' "$nets")"
+network="$(python3 -c 'import json,sys; o=json.loads(sys.argv[1]); sys.exit("Expected exactly one internal network") if len(o)!=1 else print(next(iter(o)))' "$nets")"
 [[ "$(podman network inspect -f '{{.Internal}}' "$network")" == true ]] || { echo "ERROR: $network is not internal" >&2; exit 1; }
 [[ "$network" == "${AGENT_NETWORK_NAME:-${COMPOSE_PROJECT_NAME}_isolated-dev}" ]] || {
   echo "ERROR: unexpected agent network $network" >&2; exit 1;
 }
 proxy="http://${COMPOSE_PROJECT_NAME}-egress:3128"
 echo "Agent only on internal network: $network"
-if podman exec "$agent" curl --noproxy '*' -kfsS --connect-timeout 3 --max-time 5 https://1.1.1.1/ -o /dev/null >/dev/null 2>&1; then
+if podman exec "$agent" curl --noproxy '*' -ksS --connect-timeout 3 --max-time 5 https://1.1.1.1/ -o /dev/null >/dev/null 2>&1; then
   echo "FAIL: direct public Internet reachable!" >&2; exit 1
 fi
 for addr in 192.168.1.1 169.254.169.254; do
-  if podman exec "$agent" curl --noproxy '*' -fsS --connect-timeout 3 --max-time 5 "http://$addr/" -o /dev/null >/dev/null 2>&1; then
+  if podman exec "$agent" curl --noproxy '*' -sS --connect-timeout 3 --max-time 5 "http://$addr/" -o /dev/null >/dev/null 2>&1; then
     echo "FAIL: direct forbidden $addr reachable!" >&2; exit 1
   fi
 done
@@ -34,7 +34,7 @@ done
 # deliberately checks the direct/no-proxy routing boundary instead.
 squid="$(bash scripts/service-id.sh squid || true)"
 if [[ -z "$squid" ]]; then
-  if podman exec "$agent" curl -fsS --noproxy '' -x "$proxy" --max-time 5 https://example.com/ -o /dev/null >/dev/null 2>&1; then
+  if podman exec "$agent" curl -sS --noproxy '' -x "$proxy" --max-time 5 http://example.com/ -o /dev/null >/dev/null 2>&1; then
     echo "FAIL: offline agent reached proxy" >&2; exit 1
   fi
   echo "Offline checks passed"
@@ -42,6 +42,7 @@ if [[ -z "$squid" ]]; then
 fi
 [[ "$(podman inspect "$squid" --format '{{.State.Running}}')" == true ]] || { echo "ERROR: squid stopped" >&2; exit 1; }
 [[ "${AGENT_NETWORK_MODE:-squid}" == squid ]] || { echo "Expected direct mode. Run make up."; exit 1; }
+bash scripts/prepare-web.sh --verify "$squid"
 if [[ -n "${SQUID_ALLOW:-}${SQUID_BLOCK:-}" ]]; then
   # A custom policy may forbid example.com or allow RFC1918. Probe an invariant.
   addresses=(127.0.0.1 169.254.169.254)
