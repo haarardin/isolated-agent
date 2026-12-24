@@ -19,6 +19,7 @@ def run(*args, capture=False, required=True, timeout=None):
                             check=required, timeout=timeout)
     if capture:
         return result.stdout.strip() if result.returncode == 0 else None
+    return result
 
 
 def probe(*args):
@@ -123,9 +124,15 @@ def doctor():
     squid = probe("bash", "scripts/service-id.sh", "squid")
     if not agent:
         raise ValueError("No matching agent. Run make up first.")
+    status = probe("podman", "inspect", "--format", "{{.State.Status}}", agent)
+    if status != "running":
+        details = probe("podman", "inspect", "--format",
+                        "exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}", agent)
+        raise ValueError(f"Agent {agent} is {status or 'unavailable'} ({details or 'no state details'}). "
+                         f"Inspect startup logs with: podman logs --tail 80 {agent}")
     network = probe("bash", "scripts/network-check.sh")
     check("Network isolation", network is not None)
-    print("  Web access:", "offline" if not squid else "verified" if network else "unverified")
+    print("  Web access:", "offline" if not squid else "verified" if network is not None else "unverified")
     print("AGENTS / MCP", flush=True)
     check("Runtime and LSP bindings", run("bash", "scripts/doctor.sh", required=False).returncode == 0)
     data = deps.parse()

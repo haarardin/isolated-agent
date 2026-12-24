@@ -47,6 +47,28 @@ class HostWorkflow(unittest.TestCase):
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result.stdout
 
+    def test_doctor_command_status(self):
+        for code in (0, 1):
+            result = ops.run(sys.executable, "-c", f"raise SystemExit({code})", required=False)
+            self.assertEqual(result.returncode, code)
+        self.assertIsNone(ops.probe(sys.executable, "-c", "raise SystemExit(1)"))
+
+    def test_doctor_exited_agent_skips_exec_and_network(self):
+        def probe(*args):
+            if "scripts/service-id.sh" in args:
+                return "abc123"
+            if "{{.State.Status}}" in args:
+                return "exited"
+            if "inspect" in args:
+                return "exit=1 oom=false error="
+            self.assertNotIn("exec", args)
+            self.assertNotIn("scripts/network-check.sh", args)
+            return "true"
+        with mock.patch.object(ops, "probe", probe), mock.patch.object(ops, "run") as run:
+            with self.assertRaisesRegex(ValueError, "exited.*exit=1.*podman logs --tail 80 abc123"):
+                ops.doctor()
+            run.assert_not_called()
+
     def test_setup_local_storage(self):
         for mode in ("default", "relative", "absolute"):
             self.app = self.root / mode
