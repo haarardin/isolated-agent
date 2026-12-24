@@ -1,4 +1,4 @@
-# The agent only joins the internal network. Filtered egress uses compose.web.yaml.
+# Base and Squid use the internal network. Only compose.direct.yaml adds agent egress.
 services:
   agent:
     image: ${PROJECT_IMAGE:-localhost/isolated-agent-project:dev}

@@ -96,30 +96,43 @@ Coding agent (Codex and/or OpenCode; internal-only network, AGENT_SUBNET)
                 Internet
 ```
 
-Only Squid is dual-homed. The host-provisioned network is `internal: true`
+In the default squid mode only Squid is dual-homed. The host-provisioned network is `internal: true`
 with the project's resolved `AGENT_SUBNET`; `compose.web.yaml` adds Squid
 and outbound network. The internal network is prepared by a host script
 and declared `external: true` in Compose, so the `internal` property
 is checked in **Podman inspect**, not inferred from the external Compose stanza. The agent has one isolated network attachment
-in both modes; `HTTP_PROXY` alone is NOT a security boundary.
+in squid and offline modes; `HTTP_PROXY` alone is NOT a security boundary.
 
 ```bash
-make up              # filtered web, Squid on isolated + outbound
+make up              # selected mode, squid by default
 make offline         # remove Squid; launch enabled internal Agent Tools
-make up-example      # filtered web + postgres/redis
+make up-example      # selected mode + postgres/redis
 make offline-example # offline with postgres/redis and enabled sidecars
 make network-check   # runtime checks; does NOT prove total isolation
 ```
 
-Squid uses `config/squid.conf` with ACL blocked_dst built from
-`config/blocked-cidrs.txt` and extra comma-separated `BLOCK_CIDRS`.
-No outbound ports are published. It blocks loopback, RFC1918, CGNAT,
-link-local, metadata, special-use IPv4/IPv6 and user-supplied CIDRs.
-Source ACL is restricted to AGENT_SUBNET. Squid CONNECT is intentionally
-**not port restricted**; allowed public endpoints can use arbitrary TCP
-ports. This widens egress and must be reviewed for production.
-A forwarded request to a private endpoint is denied even when the
-client tries HTTP CONNECT.
+Set `AGENT_NETWORK_MODE=squid` (default) or `direct` in .env. Finish active
+turns before `make up`. It reconciles network attachments and refreshes changed
+Squid bind mounts. Restart Remote Control after agent replacement.
+`make start` resumes existing containers without applying configuration changes.
+
+Direct attaches the agent to both the project and outbound networks, clears
+proxy settings and removes Squid. Host, LAN and VPN destinations may be reachable.
+Squid lists are ignored. No host firewall rules are installed.
+
+In squid mode, leave both lists empty for config/blocked-cidrs.txt plus legacy
+`BLOCK_CIDRS`. Custom lists replace that file's policy. Set only one list.
+
+- `SQUID_BLOCK=192.168.88.0/24,10.9.9.0/24` permits other destinations.
+- `SQUID_ALLOW=git.example.com,.example.org,10.9.9.15,fd00::/64` permits only
+  those targets. Use network addresses for CIDRs. A leading dot includes
+  subdomains. Domain rules match the requested name without reverse DNS.
+  They do not authenticate the destination or pin its resolved address.
+
+Manager, localhost, link-local and client subnet guards remain in force.
+CONNECT permits arbitrary ports. Rules apply only to proxied requests.
+With custom lists, network-check tests the invariant denials. Verify your
+own allowed and denied targets separately. The examples below assume defaults.
 
 `AGENT_SUBNET` defaults to `auto`, not a fixed CIDR. A new network gets
 an unused `/24`; an existing same-named network keeps its original CIDR.
