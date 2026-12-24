@@ -19,6 +19,10 @@ running() {
     python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("status")=="running" else 1)'
 }
 secure_network() {
+  if [[ "${AGENT_NETWORK_MODE:-squid}" == direct ]]; then
+    bash scripts/check-direct.sh "$id"
+    return $?
+  fi
   local agent_net all squid_id
   all="$(podman inspect "$id" --format '{{json .NetworkSettings.Networks}}')"
   agent_net="$(python3 -c 'import json,sys; n=json.loads(sys.argv[1]); assert len(n)==1,"Codex agent must have one network"; print(next(iter(n)))' "$all")" || return 1
@@ -89,6 +93,11 @@ case "$mode" in
    echo "Remote Documents work folder: writable (same host project as /workspace)"
    podman exec "$id" sh -c 'codex --version; codex remote-control --help >/dev/null && echo "Remote Control CLI: available"; test -w "$CODEX_HOME" && echo "CODEX_HOME: writable"'
    if running; then echo "Managed daemon: running"; else echo "Managed daemon: stopped"; fi
+   if [[ "${AGENT_NETWORK_MODE:-squid}" == direct ]]; then
+     podman exec "$id" curl -sS --noproxy '*' --max-time 15 -o /dev/null https://chatgpt.com/
+     echo "Direct HTTPS reachable"
+     exit 0
+   fi
    nets="$(podman inspect "$id" --format '{{json .NetworkSettings.Networks}}')"
    python3 -c 'import json,sys; n=json.loads(sys.argv[1]); assert len(n)==1,"agent must have one network"; print("Agent network: "+next(iter(n)))' "$nets"
    # HTTP status may be 403 for anonymous curl even when TLS/CONNECT works.
