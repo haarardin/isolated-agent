@@ -5,6 +5,7 @@ FROM ${DEPENDENCIES_IMAGE}
 # in /etc/codex/config.toml. Project-specific configuration belongs in
 # /workspace/.codex/config.toml and overrides these defaults for trusted projects.
 ARG PROJECT_APT_PACKAGES=""
+ARG AGENT_KNOWLEDGE=false
 ARG CODEX_AGENTS_FILE=templates/AGENTS.global.md
 ARG CODEX_MODEL=""
 ARG CODEX_MODEL_REASONING_EFFORT=high
@@ -22,7 +23,10 @@ ARG CODEX_PROJECT_DOC_MAX_BYTES=65536
 ARG CODEX_SHELL_IGNORE_DEFAULT_EXCLUDES=false
 ARG CODEX_FEATURE_MEMORIES=true
 
-RUN if [ -n "${PROJECT_APT_PACKAGES}" ]; then \
+RUN if [ "$AGENT_KNOWLEDGE" = true ] && ! command -v python3 >/dev/null; then \
+      PROJECT_APT_PACKAGES="python3 $PROJECT_APT_PACKAGES"; \
+    fi; \
+    if [ -n "${PROJECT_APT_PACKAGES}" ]; then \
       apt-get update \
       && apt-get install -y --no-install-recommends ${PROJECT_APT_PACKAGES} \
       && rm -rf /var/lib/apt/lists/*; \
@@ -44,6 +48,20 @@ COPY .generated/agents-enabled.txt /opt/isolated-agent/agents-enabled.txt
 COPY .generated/codex-mcp.toml /opt/isolated-agent/codex-mcp.toml
 # Opt-in OpenCode V2 shares the existing MCP allowlist, without replacing Codex.
 COPY .generated/opencode-mcp.json /etc/opencode/opencode.json
+COPY .generated/git-rewrite.conf /opt/isolated-agent/git-rewrite.conf
+RUN git config --system --add include.path /opt/isolated-agent/git-rewrite.conf
+COPY config/git-credentials.conf /opt/isolated-agent/git-credentials.conf
+COPY scripts/serena-session.py /opt/isolated-agent/serena-session.py
+COPY --chmod=0755 scripts/workspace-project.sh /usr/local/bin/workspace-project
+COPY skills/knowledge-audit/ /etc/codex/skills/knowledge-audit/
+COPY skills/knowledge-record/ /etc/codex/skills/knowledge-record/
+COPY scripts/knowledge_records.py /opt/isolated-agent/knowledge_records.py
+COPY skills/knowledge-update/ /etc/codex/skills/knowledge-update/
+COPY scripts/knowledge-update.py /opt/isolated-agent/knowledge-update.py
+COPY skills/knowledge-init/ /etc/codex/skills/knowledge-init/
+COPY scripts/knowledge-search.py /opt/isolated-agent/knowledge-search.py
+COPY scripts/knowledge-publish.jq /opt/isolated-agent/knowledge-publish.jq
+COPY --chmod=0755 scripts/knowledge.sh /usr/local/bin/knowledge
 COPY scripts/opencode.sh /usr/local/bin/isolated-agent-opencode
 COPY .generated/tool-lsp.json /opt/isolated-agent/tool-lsp.json
 COPY scripts/tool-lsp-configure.py /usr/local/bin/isolated-agent-tool-lsp-configure

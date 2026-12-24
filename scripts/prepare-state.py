@@ -39,6 +39,8 @@ def ensure_path(storage_type: str, source: str, label: str, *,
         raise ValueError(f"{label}: unsupported storage type {storage_type!r}")
     if not source or not Path(source).is_absolute():
         raise ValueError(f"{label}: bind mount source must be an absolute path")
+    if os.environ.get("AGENT_DATA_DIR"):
+        Path(os.environ["AGENT_DATA_DIR"]).mkdir(mode=0o700, parents=True, exist_ok=True)
     dest = Path(source)
     if dest.is_symlink():
         raise ValueError(f"{label}: refusing symlinked state directory {dest}")

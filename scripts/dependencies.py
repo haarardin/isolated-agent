@@ -18,7 +18,9 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "dependencies/dependencies.toml"
+CONFIG = ROOT / "dependencies/local.toml"
+if not CONFIG.exists():
+    CONFIG = ROOT / "dependencies/dependencies.toml"
 OUT = ROOT / ".generated"
 IDENT = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 PACKAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+.:~_-]*$")
@@ -103,7 +105,9 @@ def check_step(step, where):
         err(where + ": unsupported keys " + repr(set(step)-allowed))
 
 
-PROTECTED_STATE_TARGETS = ("/root/.codex", "/workspace", "/root/.cache", "/tmp", "/run")
+GIT_TARGET = "/root/.config/git"
+GIT_IMAGE_CONFIG = "/opt/isolated-agent/git-credentials.conf"
+PROTECTED_STATE_TARGETS = (GIT_TARGET, GIT_IMAGE_CONFIG, "/knowledge", "/root/.codex", "/workspace", "/root/.cache", "/tmp", "/run")
 
 
 def mount_overlap(a, b):
@@ -111,7 +115,7 @@ def mount_overlap(a, b):
 
 
 def validate_state_target(target, owner, seen):
-    if target != posixpath.normpath(target) or not target.startswith("/") or target == "/":
+    if target.startswith("//") or target != posixpath.normpath(target) or not target.startswith("/") or target == "/":
         err(owner + ": state target must be a canonical absolute directory")
     for protected in PROTECTED_STATE_TARGETS:
         if mount_overlap(target, protected):
@@ -352,6 +356,31 @@ def steps(lines, items):
 
 
 
+def data_root():
+    value = os.environ.get("AGENT_DATA_DIR")
+    if not value:
+        return ROOT / "volumes"
+    path = Path(value)
+    workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
+    if (not path.is_absolute() or path.resolve() != path or not re.fullmatch(r"/[a-zA-Z0-9._/+@-]+", value)):
+        err("AGENT_DATA_DIR must be an absolute host path without links or spaces")
+    if workspace.is_relative_to(path):
+        err("AGENT_DATA_DIR cannot contain or equal PROJECT_DIR")
+    for other in (ROOT, external_git_directory()):
+        if other and (path.is_relative_to(other) or other.is_relative_to(path)):
+            err("AGENT_DATA_DIR must be separate from the checkout and Git credentials")
+    if path.exists() and not path.is_dir():
+        err("AGENT_DATA_DIR must be a directory")
+    return path
+
+
+def data_path(relative):
+    path = data_root() / relative
+    if path.resolve() != path:
+        err("Refusing symlinked state directory: " + str(path))
+    return path
+
+
 def state_dir(tool, project_name):
     state = tool.get("state", {})
     if not state:
@@ -360,7 +389,8 @@ def state_dir(tool, project_name):
     if not re.fullmatch(r"[0-9a-f]{24}", key):
         project_dir = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
         key = hashlib.sha256((project_name + "\0" + str(project_dir)).encode()).hexdigest()[:24]
-    return (ROOT / state.get("base", "./volumes/tools/" + tool["id"]) / key).resolve()
+    base = Path(state.get("base", "./volumes/tools/" + tool["id"])).relative_to("volumes")
+    return data_path(base / key)
 
 
 def opencode_user_config():
@@ -380,7 +410,155 @@ def verify_opencode_user_config():
     return path
 
 
+# credential-store treats an absent path as a wildcard. Check the request
+# before forwarding it, even with useHttpPath enabled.
+GIT_CONFIG_FILE = ROOT / "config/git-credentials.conf"
+
+
+def external_git_directory():
+    value = os.environ.get("GIT_CREDENTIALS_DIR")
+    if not value:
+        return None
+    path = Path(value)
+    if (not path.is_absolute() or path.resolve() != path or str(path) != value.rstrip("/")
+            or any(c in value for c in "$:\\") or not value.isprintable()):
+        err("GIT_CREDENTIALS_DIR requires an absolute, non-symlink host path without Compose substitutions")
+    if path.is_relative_to(ROOT) or ROOT.is_relative_to(path):
+        err("GIT_CREDENTIALS_DIR must be outside the isolated-agent build context")
+    return path
+
+
+def workspace_volume(setting, name):
+    flag = os.environ.get(setting, "false")
+    if flag == "false":
+        return None
+    if flag != "true":
+        err(setting + " must be true or false")
+    project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
+    workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
+    key = hashlib.sha256((project + "\0" + str(workspace)).encode()).hexdigest()[:24]
+    base = data_path(name) if name == "knowledge" else ROOT / "volumes" / name
+    directory = base / key
+    if directory.resolve() != directory or workspace.is_relative_to(base) or (base.is_relative_to(workspace) and not (name == "knowledge" and os.environ.get("AGENT_DATA_DIR"))):
+        err(setting + " requires a separate, non-symlink directory outside PROJECT_DIR")
+    return directory
+
+
+def git_directory():
+    # An explicit opt-out always wins, including in an existing .env.
+    if os.environ.get("AGENT_GIT_CREDENTIALS") == "false":
+        return None
+    external = external_git_directory()
+    if external is not None:
+        if os.environ.get("AGENT_GIT_CREDENTIALS", "true") != "true":
+            err("AGENT_GIT_CREDENTIALS must be true or false")
+        return external
+    return workspace_volume("AGENT_GIT_CREDENTIALS", "git")
+
+
+def knowledge_directory():
+    return workspace_volume("AGENT_KNOWLEDGE", "knowledge")
+
+
+def validate_git_store(directory):
+    """Inspect an existing store without creating files or reading any tokens."""
+    if directory.is_symlink() or not directory.is_dir():
+        err("Expected a Git directory without symlinks")
+    external = directory == external_git_directory()
+    allowed = {"credentials"} if external else {"config", "credentials"}
+    for path in directory.iterdir():
+        if path.name not in allowed:
+            err("Unexpected Git directory entry; keep only " + " and ".join(sorted(allowed)))
+        if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+            err("Expected regular Git " + path.name + " file without links")
+    config = directory / "config"
+    if not external and config.exists() and config.read_bytes() != GIT_CONFIG_FILE.read_bytes():
+        err("Unexpected Git helper config in credential directory")
+
+
+def workspace_child(path):
+    workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
+    return workspace in path.parents
+
+
+def check_git_mount(mounts):
+    """Check the saved bind before resuming the agent or opening a new session."""
+    expected = git_directory()
+    matches = [m for m in mounts if m.get("Destination") == GIT_TARGET]
+    if expected is None:
+        if matches:
+            err("disabled Git credentials are still mounted")
+        return
+    writable = workspace_child(expected)
+    if (len(matches) != 1 or matches[0].get("Type") != "bind"
+            or matches[0].get("RW") is not writable
+            or matches[0].get("Source") != str(expected)):
+        err("missing or incorrect " + ("writable" if writable else "read-only") + " Git credential mount")
+    validate_git_store(expected)
+
+
+def prepare_git(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    validate_git_store(directory)
+    if directory == external_git_directory():
+        credentials = directory / "credentials"
+        if not credentials.exists():
+            credentials.touch(mode=0o600, exist_ok=False)
+        return
+    # Keep old containers and existing keyed stores usable without migration.
+    git_config = GIT_CONFIG_FILE.read_text()
+    config = directory / "config"
+    if not config.exists():
+        with config.open("x") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(git_config)
+
+
+def check_volume_sources(data):
+    # Explicit children of the workspace share its access. Runtime stores must stay distinct.
+    project = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
+    storage = data_root()
+    sources = []
+    if agent_enabled(data, "codex") and os.environ.get("CODEX_STATE_MOUNT_TYPE", "bind") == "bind":
+        codex = ROOT / os.environ.get("CODEX_STATE_MOUNT_SOURCE", str(storage / "codex"))
+        if os.environ.get("AGENT_DATA_DIR") and (codex.resolve() != codex or not codex.is_relative_to(storage / "codex")):
+            err("Remove conflicting CODEX_STATE_VOLUME or unset AGENT_DATA_DIR")
+        sources.append(codex.resolve())
+    for item in [*enabled_agents(data), *enabled(data)]:
+        if item["id"] == "codex" and item in enabled_agents(data):
+            continue
+        path = state_dir(item, project)
+        if path is not None:
+            if os.environ.get("AGENT_DATA_DIR") and any(
+                    path.is_relative_to(other) or other.is_relative_to(path) for other in sources):
+                err("Overlapping runtime state paths: " + item["id"])
+            sources.append(path)
+    external = external_git_directory()
+    workspace = (ROOT / os.environ.get("PROJECT_DIR", "./workspace")).resolve()
+    if external is not None and (workspace.is_relative_to(external) or any(
+            external.is_relative_to(source) or source.is_relative_to(external) for source in sources)):
+        err("GIT_CREDENTIALS_DIR overlaps workspace or runtime state")
+    for name, flag in (("git", "AGENT_GIT_CREDENTIALS"), ("knowledge", "AGENT_KNOWLEDGE")):
+        base = (storage / name if name == "knowledge" else ROOT / "volumes" / name).resolve()
+        protected = base.exists() or os.environ.get(flag) == "true"
+        if workspace.is_relative_to(base) or (protected and workspace in base.parents
+                and not (name == "knowledge" and os.environ.get("AGENT_DATA_DIR") and workspace_child(storage))):
+            err(f"Workspace overlaps reserved volumes/{name}")
+        for source in sources:
+            if source.is_relative_to(base) or (protected and base.is_relative_to(source)):
+                err(f"Workspace or runtime state overlaps reserved volumes/{name}")
+
+
 def prepare_tool_state(data):
+    check_volume_sources(data)
+    if os.environ.get("AGENT_DATA_DIR"):
+        data_root().mkdir(mode=0o700, parents=True, exist_ok=True)
+    knowledge = knowledge_directory()
+    if knowledge:
+        knowledge.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory = git_directory()
+    if directory:
+        prepare_git(directory)
     if agent_enabled(data, "opencode"):
         verify_opencode_user_config()
     project_name = os.environ.get("COMPOSE_PROJECT_NAME", "isolated-agent-demo")
@@ -392,7 +570,7 @@ def prepare_tool_state(data):
         path = state_dir(tool, project_name)
         if path is None:
             continue
-        if not path.is_relative_to((ROOT / "volumes").resolve()) or path.is_symlink():
+        if not path.is_relative_to(data_root()) or path.is_symlink():
             err("Unsafe tool persistent state path: " + str(path))
         path.mkdir(parents=True, mode=0o700, exist_ok=True)
         if not path.is_dir():
@@ -413,7 +591,36 @@ def enabled(data):
     return [t for t in data.get("agent_tools", []) if t.get("enabled", True)]
 
 
+def stdio_command(tool):
+    integration = tool["integration"]
+    command = integration["command"]
+    args = integration.get("args", [])
+    mode = os.environ.get("SERENA_MULTI_PROJECT", "false")
+    if tool["id"] != "serena" or mode == "false":
+        return [command, *args]
+    if mode != "true":
+        err("SERENA_MULTI_PROJECT must be true or false")
+    if (tool.get("state", {}).get("target") != "/root/.serena"
+            or PurePosixPath(command).name != "serena"
+            or args[:1] != ["start-mcp-server"]
+            or [a for a in args if a.startswith("--transport")] != ["--transport=stdio"]
+            or [a for a in args if a.startswith("--context")] != ["--context=codex"]
+            # A positional argument is a second (deprecated) project selector.
+            or any(not a.startswith("--") or a == "--" for a in args[1:])
+            or args.count("--project=/workspace") != 1
+            or any(a.startswith("--project") and a != "--project=/workspace" for a in args)):
+        err("SERENA_MULTI_PROJECT requires the standard Serena stdio command with --project=/workspace and /root/.serena")
+    python = str(PurePosixPath(command).parent / "python")
+    return [python, "-I", "/opt/isolated-agent/serena-session.py", command,
+            *(a for a in args if a != "--project=/workspace")]
+
+
 def generate(data, folder=OUT):
+    check_volume_sources(data)
+    if os.environ.get("SERENA_MULTI_PROJECT", "false") != "false" and not any(
+            t["id"] == "serena" and t.get("integration", {}).get("transport") == "stdio"
+            for t in enabled(data)):
+        err("SERENA_MULTI_PROJECT requires the enabled embedded Serena stdio tool")
     folder.mkdir(parents=True, exist_ok=True)
     lines = ["# Generated file: no manual changes.",
              "ARG BASE_IMAGE=localhost/isolated-agent-base:dev",
@@ -437,7 +644,9 @@ def generate(data, folder=OUT):
                     [*enabled_agents(data), *enabled(data)]
                     if t.get("state") and (t.get("placement", "embedded") == "embedded")
                     and t["id"] != "codex"]
-    if agent_enabled(data, "codex") or agent_states:
+    git_dir = git_directory()
+    knowledge = knowledge_directory()
+    if agent_enabled(data, "codex") or agent_states or git_dir or knowledge:
         compose += ["  agent:", "    volumes:"]
         if agent_enabled(data, "codex"):
             compose += ["      - type: ${CODEX_STATE_MOUNT_TYPE:-bind}",
@@ -453,6 +662,37 @@ def generate(data, folder=OUT):
     if agent_enabled(data, "opencode"):
         compose.append("      - " + json.dumps(
             str(opencode_user_config()) + ":/opt/isolated-agent/opencode-user.jsonc:ro"))
+    if knowledge:
+        compose += ["      - type: bind",
+                    "        source: " + json.dumps(str(knowledge)),
+                    "        target: /knowledge",
+                    "        read_only: false"]
+    env = {}
+    for key, path in (("AGENT_DATA_REL", data_root()), ("AGENT_GIT_REL", external_git_directory())):
+        if path and workspace_child(path):
+            env[key] = str(path.relative_to((ROOT / os.environ["PROJECT_DIR"]).resolve()))
+    if git_dir:
+        git_config = GIT_IMAGE_CONFIG if external_git_directory() else GIT_TARGET + "/config"
+        compose += ["      - type: bind",
+                    "        source: " + json.dumps(str(git_dir)),
+                    "        target: " + GIT_TARGET,
+                    "        read_only: " + ("false" if workspace_child(git_dir) else "true")]
+        env.update(GIT_CONFIG_GLOBAL=git_config, GIT_TERMINAL_PROMPT="0")
+    rewrite = ""
+    host = os.environ.get("GIT_HTTPS_HOST", "")
+    if host:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", host):
+            err("GIT_HTTPS_HOST expects a hostname only")
+        prefixes = [f"git@{host}:", f"ssh://git@{host}/", f"ssh://git@{host}:22/"]
+        # Codex can filter Git's numbered KEY variables while retaining COUNT.
+        rewrite = f'[url "https://{host}/"]\n' + "".join(f"    insteadOf = {prefix}\n" for prefix in prefixes)
+    (folder / "git-rewrite.conf").write_text(rewrite)
+    if env:
+        if not any(line == "  agent:" for line in compose):
+            compose.append("  agent:")
+        compose.append("    environment:")
+        for key, value in env.items():
+            compose.append("      " + key + ": " + (value if key == "GIT_CONFIG_GLOBAL" else json.dumps(value)))
     mcp = ["# Generated MCP configuration"]
     opencode_servers = {}
     for tool in enabled(data):
@@ -478,8 +718,9 @@ def generate(data, folder=OUT):
         i = tool["integration"]
         mcp += ["", "[mcp_servers." + tid + "]"]
         if i["transport"] == "stdio":
-            mcp += ["command = " + json.dumps(i["command"]), "args = " + json.dumps(i.get("args", []))]
-            opencode_servers[tid] = {"type": "local", "command": [i["command"], *i.get("args", [])]}
+            argv = stdio_command(tool)
+            mcp += ["command = " + json.dumps(argv[0]), "args = " + json.dumps(argv[1:])]
+            opencode_servers[tid] = {"type": "local", "command": argv}
         else:
             url = i["url"] if where == "external" else ("http://" + project_name + "-tool-" + tid + ":" + str(tool["runtime"]["port"]) + i.get("path", "/mcp"))
             mcp += ["url = " + json.dumps(url)]
@@ -506,6 +747,7 @@ def generate(data, folder=OUT):
         lsp_bindings.append({
             "tool": tool["id"],
             "adapter": binding["adapter"],
+            "multi_project": tool["id"] == "serena" and os.environ.get("SERENA_MULTI_PROJECT") == "true",
             "state": tool["state"]["target"],
             "python": str(tool_bin.parent / "python"),
             "command": tool["integration"]["command"],
@@ -538,6 +780,9 @@ def main():
     try:
         data = parse(args.config)
         if args.action in ("agent-enabled", "require-agent"):
+            if args.action == "agent-enabled" and args.name in ("codex", "opencode"):
+                print("true" if agent_enabled(data, args.name) else "false")
+                return 0
             if not args.name or args.name not in {a["id"] for a in data.get("agents", [])}:
                 err("Unknown agent: " + args.name)
             yes = agent_enabled(data, args.name)
@@ -548,6 +793,10 @@ def main():
                 err("Agent " + args.name + " is disabled; enable it in [[agents]] and rebuild")
             return 0
         if args.action == "validate":
+            check_volume_sources(data)
+            store = git_directory()
+            if store is not None and store.exists():
+                validate_git_store(store)
             print("Dependencies config valid")
             for warning in lsp_configuration_warnings(data):
                 print("WARNING:", warning, file=sys.stderr)

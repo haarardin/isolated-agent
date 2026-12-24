@@ -15,3 +15,6 @@ workspace/
 **/*.sqlite-shm
 # Generated build files (.generated/) are required by Containerfiles.
 # dependencies/packages, scripts and files must remain in build context.
+
+dependencies/local.toml
+config/toolsets.local.toml

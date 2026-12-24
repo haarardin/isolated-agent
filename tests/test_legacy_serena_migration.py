@@ -55,6 +55,7 @@ class MigrationGuardTests(unittest.TestCase):
         (root/"bin").mkdir()
         for path in ["Makefile", "scripts/check-legacy-serena.py", "scripts/project-state.py"]:
             shutil.copy2(ROOT/path, root/path)
+        (root/"scripts/operations.py").write_text("assert __import__('sys').argv[1] == 'deployed'")
         (root/"scripts/check-agent-state.sh").write_text("#!/bin/sh\nexit 0\n")
         (root/"inspect.json").write_text(json.dumps([agent] if agent else []))
         podman = root/"bin/podman"

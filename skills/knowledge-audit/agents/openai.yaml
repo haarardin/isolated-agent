@@ -1,0 +1,5 @@
+interface:
+  display_name: "Project knowledge audit"
+  short_description: "Run an explicit project knowledge audit for one checkout"
+policy:
+  allow_implicit_invocation: false

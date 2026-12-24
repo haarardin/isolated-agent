@@ -195,7 +195,8 @@ command = "/opt/serena/bin/serena"
             file = Path(td) / "bad.toml"
             for target in ("/root/.codex", "/root", "/root/.codex/memories",
                            "/workspace", "/workspace/tools", "/tmp", "/run/cache",
-                           "/root/.cache", "/root/.cache/go"):
+                           "/root/.cache", "/root/.cache/go", "/root/.config/git",
+                           "/knowledge", "/knowledge/api", "/root/.config"):
                 file.write_text(f"""
 [[agent_tools]]
 id = "helper"
@@ -210,6 +211,22 @@ command = "/usr/local/bin/helper"
 """)
                 with self.subTest(target=target), self.assertRaisesRegex(ValueError, "protected mount"):
                     deps.parse(file)
+
+    def test_reserved_host_volumes_cannot_be_remounted(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(deps, "ROOT", Path(td)):
+            for name in ("git", "knowledge"):
+                base = Path(td) / "volumes" / name
+                base.mkdir(parents=True)
+                tool = {"id": "helper", "state": {"base": f"./volumes/{name}"}}
+                with self.assertRaisesRegex(ValueError, "overlaps reserved"):
+                    deps.check_volume_sources({"agent_tools": [tool]})
+                with mock.patch.dict(os.environ, {"PROJECT_DIR": str(base.parent)}):
+                    with self.assertRaisesRegex(ValueError, "overlaps reserved"):
+                        deps.check_volume_sources({})
+                with mock.patch.dict(os.environ, {"CODEX_STATE_MOUNT_SOURCE": str(base),
+                                                 "CODEX_STATE_MOUNT_TYPE": "bind"}):
+                    with self.assertRaisesRegex(ValueError, "overlaps reserved"):
+                        deps.check_volume_sources({"agents": [{"id": "codex", "enabled": True}]})
 
     def test_reject_state_targets_overlapping_other_tool_state(self):
         with tempfile.TemporaryDirectory() as td:

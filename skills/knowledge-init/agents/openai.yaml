@@ -1,0 +1,5 @@
+interface:
+  display_name: "Project knowledge"
+  short_description: "Document one checkout from verified source and tests"
+policy:
+  allow_implicit_invocation: false

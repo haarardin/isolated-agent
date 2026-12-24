@@ -1,0 +1,773 @@
+# Runtime reference
+
+**Local installation.** `make setup` writes an ignored `dependencies/local.toml` which takes precedence over the complete default `dependencies/dependencies.toml` profile referenced below. Back it up alongside `.env`. `AGENT_DATA_DIR` relocates the runtime and knowledge bind directories under `volumes/` while retaining the workspace key. Git credentials, project files and Podman named volumes stay separate. See [setup and migration](../README.md#upgrade).
+
+[Setup and daily use](../README.md) · [Android](REMOTE-START.md) · [Serena](serena.md)
+
+## Architecture
+
+The host runs rootless Podman and controls services through the pinned
+podman-compose wrapper. The diagram shows filtered Web mode. Offline
+mode omits Squid and the outbound connection.
+
+```mermaid
+flowchart TD
+    workspace["PROJECT_DIR"] -->|read and write| agent["Agent in /workspace"]
+    state["Enabled runtime and tool state"] --> agent
+    git["Optional Git credentials"] -->|read only| agent
+    notes["Optional project knowledge"] -->|read and write| agent
+    agent --> services["Optional database and project services"]
+    agent --> proxy["Squid"]
+    proxy --> internet["Public Internet"]
+```
+
+The agent does **not** receive the host Podman/Docker socket. Service orchestration stays outside the agent sandbox.
+
+## Image layers
+
+The normal build uses **three image layers**:
+
+1. `base` — neutral Debian 13 with common utilities; no coding agent, Node.js, npm, Go SDK or Serena.
+2. `dependencies` — only enabled `[[agents]]` (Codex and/or OpenCode), optional SDKs, and `[[agent_tools]]` (MCP/LSP).
+3. `project` — runtime defaults, generated MCP configurations and common tools.
+
+The older `images/codex/Containerfile` and `make build-codex` are
+retained for legacy/manual workflows, **not** required by `make build`.
+
+Serena is **not** an intrinsic image layer or Compose service. To install it,
+enable `[[agent_tools]]` in `dependencies/dependencies.toml`.
+
+## Configurable coding agents
+
+Codex and [OpenCode V2](opencode.md) are **independent, optional**
+runtimes, installed through `[[agents]]` entries in
+`dependencies/dependencies.toml`. By default Codex is enabled and
+OpenCode is disabled to preserve existing setups.
+
+The default entrypoint is `make agent`, which uses
+`AGENT_RUNTIME=codex` or `AGENT_RUNTIME=opencode` from `.env`.
+To choose a different installed agent **for one invocation**, run
+`make agent codex` or `make agent opencode` (without editing `.env`).
+The positional runtime takes precedence over `.env` and a Make variable
+override. GNU Make treats the runtime name as a second goal; the Makefile
+validates it against `config/agent-runtimes.json` and consumes that
+goal without launching the agent twice. Future registered runtimes work
+with the same `make agent <runtime>` syntax. Only one optional runtime
+goal is accepted, and `agent` must be the first goal.
+
+Selection **does not install or enable a runtime**: the chosen agent
+must also have `enabled = true` under `[[agents]]`. Changing installed
+agents requires image rebuild and container recreation. Unknown/disabled
+agents fail before Compose is launched. Switching between agents that
+are already installed requires neither a rebuild nor recreation.
+
+OpenCode is installed using the official standalone **shell installer**, which
+selects the latest available upstream release at installation time — **no
+version pin and no Node.js or npm** solely for OpenCode. Existing Podman
+build layers may be reused; see the [runtime guide](opencode.md) for
+refreshing an installed version.
+Node.js/npm remain optional dependencies for projects or MCP tools.
+
+OpenCode provider/model settings live in the `isolated-agent` checkout,
+**not in `PROJECT_DIR`**. Copy
+`config/opencode.example.jsonc` to ignored `config/opencode.jsonc`.
+The config is mounted read-only; enter your ProxyAPI key using `/connect`
+and keep credentials in the per-project state volume.
+
+For full steps use [OpenCode + ProxyAPI smoke test](opencode-smoke-test.md)
+and [Go + OpenCode + Serena example](../dependencies/examples/go-opencode-serena.toml).
+
+## Persistent Codex and optional Agent Tool state
+
+When Codex is enabled, its home — including authentication, SQLite
+memories and session history — is bind-mounted from the gitignored
+`./volumes/codex/<project-key>` directory. `make up`, `make offline`
+and `make recreate-agent` prepare this state. A per-project identity
+marker prevents accidental cross-project state reuse. When Codex is
+disabled, its persistent state is not mounted; enabled OpenCode uses its
+own `./volumes/opencode/<project-key>` directory.
+
+Additional tools opt into persistence through `[agent_tools.state]`,
+which mounts a separate `./volumes/.../<project-key>` directory into
+the appropriate container. No tool state directories are provisioned
+when tools are disabled or absent.
+
+For example, optional Serena uses
+`base = "./volumes/serena"` and `target = "/root/.serena"`
+in its TOML configuration. Serena's project memories remain under
+`<checkout>/.serena/memories/` in the workspace bind mount.
+Unlike Codex, Serena's old `SERENA_STATE_VOLUME` .env setting is no
+longer supported; use the [migration guide](serena.md) for
+preserving existing named-volume state.
+
+```dotenv
+CODEX_STATE_VOLUME=./volumes/codex
+CODEX_FEATURE_MEMORIES=true
+```
+
+`make memory-info` displays the resolved Codex state path. A bare
+Codex state volume name remains supported for migration if that named
+volume exists. Intentional creation of a new Codex named volume
+requires `CODEX_CREATE_NAMED_VOLUME=true` for the first startup.
+Neither standard container recreation nor Compose down deletes the
+default bind state. Back it up separately.
+
+## Universal toolchains and Agent Tools
+
+Go is no longer required by the Base image or runtime doctor. SDKs,
+Debian packages, local `.deb` / archives, installer scripts and arbitrary
+trusted commands are configured in `dependencies/dependencies.toml`.
+MCP and CLI tools share one generic `[[agent_tools]]` manifest with
+`embedded`, `sidecar`, and `external` placements.
+
+```bash
+make deps-validate
+make deps-plan       # preview generated image and MCP definitions
+make build           # build Base, enabled agents/Dependencies, Project
+make up              # agent + filtered Squid + enabled sidecars
+make doctor
+```
+
+Change to TOML requires an explicit `make build-project` (or `make build`)
+before restarting the agent. The Makefile maintains separate
+project-scoped Project image tags so MCP endpoint configuration from one
+checkout does not contaminate another checkout on the same host.
+Legacy named images set explicitly in `.env` remain an operator choice.
+
+Project tasks such as `make test`, `make race`, and `make integration`
+now follow `[project]` recipes instead of assuming Go is installed.
+See [Dependencies/Agent Tools design, examples and security](dependencies.md).
+
+## Project context root
+
+`/workspace` is the canonical project root inside the agent.
+
+Project-specific context should live with the mounted target project:
+
+```text
+/workspace/AGENTS.md
+/workspace/.codex/config.toml
+/workspace/.serena/
+```
+
+Use these paths for repository-specific instructions, Codex overrides and
+Serena project state. Codex loads repository `AGENTS.md` files from the
+project tree and loads project `.codex/config.toml` for trusted projects.
+
+The `/root` paths serve a different purpose:
+
+```text
+/root/.codex   Codex authentication, sessions, history and user/runtime state
+/root/.serena  Serena global settings/logs
+/root/.cache   Go and tool caches
+```
+
+Do not use `/root/.codex/AGENTS.md` or `/root/.serena` as the primary source
+of project-specific context. The image may provide a small generic global
+policy under `/root/.codex/AGENTS.md`, but repository-specific instructions
+belong in `/workspace/AGENTS.md` and take precedence at the project scope.
+
+For local-only project context that should not be committed, prefer the target
+repository's `.git/info/exclude`:
+
+```text
+AGENTS.md
+.codex/
+.serena/
+```
+
+This keeps the files available to Codex and Serena without changing the shared
+repository `.gitignore`.
+
+## Why root inside the container
+
+The host runtime is required to be **rootless Podman**.
+
+The final container itself runs as container root. In rootless Podman that identity is mapped into the host user's user namespace; it is not host root. This removes unnecessary UID/GID plumbing and lets the agent edit the bind-mounted workspace naturally.
+
+We still keep the outer controls:
+
+- rootless Podman;
+- read-only container root filesystem at runtime;
+- all Linux capabilities dropped;
+- `no-new-privileges`;
+- no host runtime socket;
+- no host `$HOME`, `.ssh`, or arbitrary filesystem mounts.
+
+## Requirements
+
+- Linux
+- rootless Podman
+- `podman-compose` available as the Compose provider
+
+`podman compose` is itself only a provider wrapper and prefers `docker-compose` when both providers are installed. This project therefore does not rely on provider auto-selection: all project commands go through `scripts/compose.sh`, which invokes `podman-compose` directly. This avoids requiring a Podman API service socket for ordinary local orchestration.
+For direct `scripts/compose.sh` invocations the wrapper resolves `COMPOSE_PROJECT_NAME`
+and `AGENT_NETWORK_NAME` from this checkout's `.env`, unless explicitly set in
+its environment. For full container provisioning use Make, which additionally
+computes project-specific paths, volumes and image identities.
+
+## Independent network name and shared networks
+
+Two independent Compose projects can intentionally join **one existing
+internal Podman network** without sharing their Codex sessions or named volumes:
+
+```dotenv
+# Project A
+COMPOSE_PROJECT_NAME=codex-api
+AGENT_NETWORK_NAME=ai-development
+AGENT_SUBNET=auto
+
+# Project B (separate checkout and .env)
+COMPOSE_PROJECT_NAME=codex-sip
+AGENT_NETWORK_NAME=ai-development
+AGENT_SUBNET=auto
+```
+
+`COMPOSE_PROJECT_NAME` scopes containers, sessions, cache and DB
+volumes. **`AGENT_NETWORK_NAME` selects the network independently.**
+If omitted, the previous default remains:
+`<COMPOSE_PROJECT_NAME>_isolated-dev`.
+
+`make network-info` checks the configured network, and
+`make network-ensure` creates it if missing or validates and reuses
+a same-named internal network. `make up` invokes that automatically.
+Compose `down` does not delete the external internal network.
+
+Each project's Squid receives a unique DNS alias such as
+`codex-api-egress` or `codex-sip-egress`. A **shared network grants
+reachability between its member containers** and is suitable only
+for mutually trusted projects.
+
+See [network identity and sharing](network-isolation.md).
+
+## Separate installations for independent projects
+
+For separate trust boundaries use **one clone of `isolated-agent` per target project
+context**. Each clone owns its Compose configuration and runtime state, while
+the heavy Podman images are shared by the same rootless host user.
+
+Example:
+
+```text
+~/agents/project-a/isolated-agent
+  .env:
+    COMPOSE_PROJECT_NAME=isolated-agent-project-a
+    PROJECT_DIR=/home/user/projects/project-a
+
+~/agents/project-b/isolated-agent
+  .env:
+    COMPOSE_PROJECT_NAME=isolated-agent-project-b
+    PROJECT_DIR=/home/user/projects/project-b
+```
+
+The reusable host-level images share these default tags:
+
+```text
+localhost/isolated-agent-base:dev
+localhost/isolated-agent-dependencies:dev
+# Legacy/manual only: localhost/isolated-agent-codex:dev
+```
+
+The **Project** image is project-scoped by default, keyed by the
+canonical `PROJECT_DIR` and `COMPOSE_PROJECT_NAME`:
+
+```text
+localhost/isolated-agent-project-<project-key>:dev
+```
+
+The Dependencies image tag remains host-global. Running
+`make build-project` regenerates its recipe, builds Dependencies,
+and builds the project-scoped Project image with current MCP settings.
+Explicit image-tag overrides in older `.env` files bypass the
+project-scoped defaults and must be reviewed before reuse.
+
+### Bootstrap a new project context
+
+Copy `.env.example` to `.env` and assign a distinct `COMPOSE_PROJECT_NAME`
+and an absolute `PROJECT_DIR` for the target source directory:
+
+```bash
+make deps-validate
+make deps-plan
+make build              # on a fresh host: Base, enabled agents/Dependencies, Project
+make up
+make ps
+```
+
+On a host where Base already exists, run `make build-project`
+instead of `make build`. `make ensure-project-image` reuses existing
+image tags and builds only missing layers; it does not detect changed
+dependencies, build arguments or generated MCP configuration.
+`make ensure-images` now ensures only Base and Project images,
+without an extra dedicated Serena image.
+
+### What is shared and what stays isolated
+
+The Base image tag, and by default the Dependencies image tag,
+are reusable. Workspace files, containers, enabled Codex/OpenCode state,
+Serena/Agent Tool state,
+Project image tags, and runtime lifecycle checkpoints are scoped per project.
+Internal networks are separate by default; sharing `AGENT_NETWORK_NAME`
+with another *trusted* project grants mutual service reachability.
+
+### Shared tags are host-global
+
+Any explicitly shared `DEPENDENCIES_IMAGE` or `PROJECT_IMAGE`
+tag can be overwritten by a build from another checkout.
+Already-running containers retain their image ID, but a recreated container
+may use the newer image. Prefer project-scoped defaults for project-specific
+settings.
+
+### Migration after upgrading existing project contexts
+
+If you already have an `isolated-agent` project context created before the
+workspace-context change, two existing local artifacts can preserve the old
+behavior even after pulling the updated repository.
+
+First, check the local `.env`. Older contexts may still contain:
+
+```dotenv
+CODEX_AGENTS_FILE=templates/AGENTS.project.md
+```
+
+That explicit value overrides the new Makefile/default configuration. Remove
+the line entirely to use the repository default, or change it to:
+
+```dotenv
+CODEX_AGENTS_FILE=templates/AGENTS.global.md
+```
+
+Second, existing Podman images are intentionally reused by
+`make ensure-images`. An already-built `PROJECT_IMAGE` may still
+contain the previous image-global `AGENTS.project.md`.
+
+After updating an existing context, inspect old `.env` image overrides
+and legacy state volumes. After saving active Codex work:
+
+```bash
+make build-project
+make recreate-agent
+```
+
+For previous legacy Serena users, follow
+[the Serena state migration guide](serena.md) before switching
+to the normal Project image with declarative Serena enabled.
+
+### Rebuild rules
+
+Use `make ensure-images` to reuse current Base/Project image tags
+without checking whether their build inputs changed.
+
+Use `make build-project` when project settings, SDKs, dependencies or
+`[[agent_tools]]` configuration changes. After saving active work,
+run `make recreate-agent` to deploy the rebuilt Project image.
+Use `make build` to rebuild all three active layers (Base -> Dependencies
+-> Project). The old Codex image is not part of this build.
+
+The Project image inherits generated Dependencies and MCP configuration.
+A rebuild does not hot-reload active Codex or OpenCode sessions.
+
+## Persistent agent state
+
+When Codex is enabled, `/root/.codex` is the **complete** persistent CODEX_HOME, including
+authentication, sessions, history, native memories, and associated SQLite
+files. By default its source is a gitignored host directory:
+`./volumes/codex/<project-key>` (bind-mounted). When disabled, Codex is
+neither installed nor mounted. When OpenCode is enabled, its separate
+persistent user/configuration state is at `/root/.isolated-opencode`,
+bind-mounted from `./volumes/opencode/<project-key>`. The provider/model
+configuration is separately read-only mounted from the gitignored
+`config/opencode.jsonc` in this checkout (not from PROJECT_DIR).
+Serena global state
+defaults to `./volumes/serena/<project-key>` at `/root/.serena`;
+Serena project memories remain under `<checkout>/.serena/memories/`.
+The `agent-cache` named volume is mounted at `/root/.cache`.
+
+These are not backups. `make memory-info` displays effective paths.
+Legacy Podman named volumes work when explicitly selected in `.env`,
+but must exist unless a separate named-volume creation opt-in is enabled.
+See [migration and backups](codex-config.md#upgrading-an-existing-codex-volume).
+
+When Codex is enabled, the image-owned generic `AGENTS.md` is synchronized
+into `/root/.codex/AGENTS.md` on startup without erasing authentication,
+memories or Codex-managed state. Repository instructions belong in
+`/workspace/AGENTS.md`.
+
+## Codex configuration
+
+The final project layer generates:
+
+```text
+/etc/codex/config.toml
+```
+
+from build arguments. This provides image-level defaults without mixing them with the persistent user/session state under `/root/.codex`.
+
+Available values in `.env`:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CODEX_AGENTS_FILE` | `templates/AGENTS.global.md` | Generic global image-provided `AGENTS.md` source |
+| `CODEX_MODEL` | empty | Explicit model override; empty uses Codex/account default |
+| `CODEX_MODEL_REASONING_EFFORT` | `high` | Default reasoning effort |
+| `CODEX_PLAN_REASONING_EFFORT` | `high` | Plan-mode reasoning effort |
+| `CODEX_MODEL_VERBOSITY` | empty | Optional model verbosity override |
+| `CODEX_PERSONALITY` | empty | Optional communication personality |
+| `CODEX_REVIEW_MODEL` | empty | Optional model override for `/review` |
+| `CODEX_SERVICE_TIER` | empty | Optional service tier such as `fast` when supported |
+| `CODEX_FILE_OPENER` | `none` | Disable desktop-editor URI integration inside the container |
+| `CODEX_APPROVAL_POLICY` | `never` | Non-interactive/autonomous approval behavior |
+| `CODEX_SANDBOX_MODE` | `danger-full-access` | Disable nested Codex sandbox; rootless Podman is the isolation boundary |
+| `CODEX_NETWORK_ACCESS` | `true` | Network access from workspace-write sandbox |
+| `CODEX_WEB_SEARCH` | `cached` | Web-search mode; use `live` only when freshness is required |
+| `CODEX_PROJECT_DOC_MAX_BYTES` | `65536` | Maximum project-instruction bytes loaded |
+| `CODEX_SHELL_IGNORE_DEFAULT_EXCLUDES` | `false` | Keep Codex's default secret-name environment filtering active |
+| `CODEX_FEATURE_MEMORIES` | `true` | Enable Codex native memories in new builds; an existing `.env` may override |
+| `PROJECT_APT_PACKAGES` | empty | Extra Debian packages for this project layer |
+
+The outer rootless Podman container is the primary isolation boundary. The default intentionally uses `danger-full-access` **inside the container** so Codex does not try to create a nested Bubblewrap/user-namespace sandbox that rootless Podman commonly blocks. This does not grant host full access: Podman still enforces the filesystem mounts, read-only root filesystem, dropped capabilities, `no-new-privileges`, and network boundary.
+
+If you explicitly switch `CODEX_SANDBOX_MODE=workspace-write` on a host/container configuration that supports nested user namespaces, the generated config also adds `/root/.cache` as a Codex writable root. It explicitly keeps shell environment secret filtering enabled and defaults web search to cached mode to reduce unnecessary exposure to live untrusted web content.
+
+Do not put API keys, tokens, passwords, or other credentials into build arguments: build arguments are image-build metadata, not a secrets mechanism. Authentication belongs in the persistent Codex state volume or in runtime secret injection.
+
+### AGENTS.md precedence
+
+`CODEX_AGENTS_FILE` supplies only generic global instructions for the
+container environment. The default is `templates/AGENTS.global.md`.
+
+A target repository should keep its project-specific instructions in:
+
+```text
+/workspace/AGENTS.md
+```
+
+and deeper directories can contain additional `AGENTS.md` or `AGENTS.override.md` files. Codex loads these from global to local scope, so project-local instructions can specialize the generic image policy.
+
+## Project-specific packages
+
+Use `dependencies/dependencies.toml` for language SDKs, system packages,
+installation scripts, and Agent Tools. For example, add packages under
+`[apt]` and run `make deps-validate && make build-project`, followed by
+`make recreate-agent`. The older `PROJECT_APT_PACKAGES` argument remains
+available for small Project-layer additions; avoid putting new language
+toolchains in the Base image.
+
+## Example integration services
+
+The repository includes optional PostgreSQL 18 + Redis services:
+
+```bash
+make up-example
+make ps-example
+```
+
+Inside the agent they are reachable through Compose DNS:
+
+```text
+postgres:5432
+redis:6379
+```
+
+No database/cache ports are exposed on the host.
+
+The PostgreSQL 18 image stores version-specific data below `/var/lib/postgresql`, so the example mounts the named volume at that directory rather than the pre-18 `/var/lib/postgresql/data` location.
+
+A normal Compose network does not share a loopback namespace, so sibling services are reached by service name rather than `127.0.0.1`.
+
+## Testing workflow
+
+`make test`, `make race`, `make integration`, and `make deps-lint`
+run the recipes declared in the active
+`dependencies/dependencies.toml` `[project]` table. The default TOML
+installs **no Go SDK** and contains no project test recipes: these Make
+targets fail with an explanation until configured. For a Go example,
+see `dependencies/examples/go-serena.toml`.
+
+## Security model
+
+The default environment:
+
+- requires rootless Podman;
+- exposes only `PROJECT_DIR` from the host;
+- bind-mounts project-scoped Codex state by default (or an explicitly selected legacy named volume), and uses a named build-cache volume;
+- does not mount host `$HOME`;
+- does not mount host `.ssh`;
+- does not expose Docker/Podman sockets;
+- drops all Linux capabilities;
+- enables `no-new-privileges`;
+- uses a read-only container root filesystem at runtime;
+- leaves project services as sibling Compose services.
+
+This is a strong development sandbox, not a formal VM-grade boundary against kernel exploits. For hostile/untrusted code, place the complete environment inside a VM as an additional layer.
+
+## Project instructions template
+
+Use:
+
+```text
+templates/AGENTS.project.md
+```
+
+as the starting point for `PROJECT_DIR/AGENTS.md`. The template is not used as
+the default global image policy.
+
+Keep stable development rules in `AGENTS.md` rather than relying on remembered chat context alone.
+
+## Compose provider
+
+For this repository, prefer the Make targets or the pinned wrapper:
+
+```bash
+make ps-example
+```
+
+or, when you need a raw Compose command:
+
+```bash
+bash scripts/compose.sh \
+  -f compose.yaml \
+  -f compose.example-services.yaml \
+  ps
+```
+
+Do not use an unqualified `podman compose ...` command as a project instruction. On hosts that also have Docker Compose installed, Podman may choose `docker-compose` first, which then expects the Podman API socket.
+
+
+## Recovering a partially removed stack
+
+If a Compose `down` was run with a different set of compose files than the corresponding `up`, some project containers can remain attached to the project network.
+
+Use:
+
+```bash
+make clean
+```
+
+This does not rely on the Compose model. It finds containers and networks carrying the current project's `io.podman.compose.project` label and removes only those resources.
+
+Persistent volumes are deliberately kept.
+
+To delete this Compose project's **named** volumes (including
+cache/database and any legacy Codex named volume):
+
+```bash
+make reset-state
+```
+
+Both commands scope container and labeled network/volume removal
+to `COMPOSE_PROJECT_NAME`. They do **not** remove repository-local
+`volumes/codex/<project-key>` and `volumes/serena/<project-key>`
+bind directories. Back them up and manage their deletion separately.
+
+
+### Resetting only the example PostgreSQL data
+
+If the PostgreSQL example volume was initialized with an incompatible image/layout, reset only that database without deleting Codex state:
+
+```bash
+make reset-example-db
+make up-example
+make ps-example
+```
+
+This removes the PostgreSQL container and the Compose-labeled `postgres-data` volume for the current `COMPOSE_PROJECT_NAME`. Codex authentication/state and caches are preserved.
+
+
+## Runtime toolchain check
+
+After starting the agent, run:
+
+```bash
+make doctor
+```
+
+This verifies the effective runtime environment inside the agent container:
+
+- Go is present in `PATH` only if its SDK was installed;
+- every enabled coding runtime is installed, and disabled runtimes are absent;
+- `/workspace`, the build cache, and **enabled** runtime state directories
+  (`CODEX_HOME` and/or the OpenCode XDG state) are writable;
+- the container root filesystem remains read-only.
+
+Scripted test commands intentionally use a non-login shell. A login shell (`bash -l`) can replace the image-provided `PATH` via `/etc/profile` and hide toolchain paths such as `/usr/local/go/bin`.
+
+
+## Codex sandbox inside Podman
+
+Codex's Linux `workspace-write` mode uses the Linux sandbox backend (currently Bubblewrap by default). A rootless Podman container commonly cannot create the additional user/network namespaces Bubblewrap needs, producing errors such as:
+
+```text
+bwrap: setting up uid map: Operation not permitted
+```
+
+The default profile therefore uses:
+
+```toml
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+```
+
+Here, "full access" means full access **to the already-isolated container**, not to the host.
+
+Do not solve nested Bubblewrap failures by adding privileged mode, host runtime sockets, broad capabilities, or host filesystem mounts. Those changes would weaken the actual security boundary.
+
+### Credential caveat
+
+With Codex's inner sandbox disabled, commands run by the agent share the container security domain with Codex itself. Treat the container as a trusted development sandbox, avoid mounting unrelated secrets, keep host credentials out of it, and prefer narrowly scoped credentials when this project moves to remote/self-hosted execution.
+
+
+## Project-wide lifecycle: `make stop` / `make start`
+
+These two commands operate on **all existing containers belonging to the
+current `COMPOSE_PROJECT_NAME`**, identified by Compose's Podman-native or
+Docker-compatible project labels. This includes the agent, Squid, optional
+PostgreSQL/Redis, and any enabled Agent Tool sidecars that have already been
+created. Containers of other Compose projects are never selected, even
+when they share `AGENT_NETWORK_NAME`.
+
+```bash
+make up-example            # create agent + squid + postgres + redis (once)
+make stop                  # stop the currently running containers
+make start                 # restart the same containers, no Compose 'up'
+make ps-example
+make doctor
+```
+
+`make stop` saves only containers that were **running (or paused)**
+into an atomic `.state/lifecycle-<project-key>.json` checkpoint, then
+stops them with a graceful 30-second timeout. Already stopped services
+remain stopped; a paused service is restored to paused state. Stopping
+twice without an intervening `make start` does not erase the checkpoint.
+`make start` uses those exact saved container IDs, starting dependency
+services before the agent, and then clears the checkpoint after success.
+
+The operations do not create/remove containers, build images, change
+Compose profiles, networks or volumes. They select **Compose-managed
+services of the configured COMPOSE_PROJECT_NAME** by project and service
+labels. Neither command inspects or validates the agent's workspace,
+Codex state or OpenCode state mounts. `make start` still verifies that
+every saved container ID exists and retains the same project/service
+labels before restarting anything. It also checks the agent's read-only Git
+credential mount and store permissions before starting any services. A changed
+or disabled store blocks resume and leaves the checkpoint intact. Use
+`make stop-agent` and `make recreate-agent` for planned mount changes.
+If an ID was removed/recreated
+externally, resolve the stale checkpoint before another lifecycle cycle.
+The checkpoint filename remains scoped to the current project key
+(which derives from COMPOSE_PROJECT_NAME and PROJECT_DIR), so run
+`make start` from the same checkout/settings used for `make stop`.
+
+`make start` is **not a substitute for initial `make up`** and is not
+an image-update command. Without a prior `make stop`, it will explain
+that there is no saved running set. For image/config changes, use
+`make build-project` and `make recreate-agent` as usual.
+
+**Persistence:** bind-mounted Codex/Serena state, workspace files,
+PostgreSQL's persistent named volume, and each existing container's
+writable layer survive `make stop`/`make start`. Processes are
+terminated/restarted, not frozen: interactive Codex sessions end, and
+the example Redis uses no snapshot/AOF persistence, so **its in-memory
+keys are lost when stopped**. Close/commit active work before stopping.
+Do not confuse `make stop` with `make down` (Compose removes service
+containers) or `make clean` (removes project containers/networks).
+
+## Agent-only lifecycle
+
+`podman-compose` does not implement Docker Compose's `rm` subcommand. For agent persistence/recreation tests, use the project targets instead:
+
+```bash
+make stop-agent
+make remove-agent
+make ps-example
+make up-example
+```
+
+Or recreate only the agent in one command:
+
+```bash
+make recreate-agent
+```
+
+`remove-agent` resolves the container by the current project's Compose labels:
+
+```text
+io.podman.compose.project=<COMPOSE_PROJECT_NAME>
+io.podman.compose.service=agent
+```
+
+so it does not depend on generated container names and does not remove PostgreSQL, Redis, networks, or volumes.
+
+
+### podman-compose label compatibility
+
+Different podman-compose versions may use either the Podman-native label namespace:
+
+```text
+io.podman.compose.project
+io.podman.compose.service
+```
+
+or the Docker Compose compatibility namespace:
+
+```text
+com.docker.compose.project
+com.docker.compose.service
+```
+
+Lifecycle helper scripts inspect both forms so they work with older and newer podman-compose releases.
+
+## Optional Serena MCP integration
+
+Serena is an **ordinary embedded MCP Agent Tool** configured through
+`dependencies/dependencies.toml`. No custom image, Compose profile,
+Make commands or mandatory Serena installation remain.
+
+The examples `dependencies/examples/go-serena.toml` (Codex) and
+`dependencies/examples/go-opencode-serena.toml` (OpenCode) opt into Python,
+Serena, Go/gopls and clangd. Serena itself is defined **once** in
+`[[agent_tools]]` and registered with both installed MCP clients.
+For stdio transport, each active client starts its own Serena process
+from that shared installation. Add the required entries to the active
+TOML and use the standard tool lifecycle:
+
+```bash
+make deps-validate
+make deps-plan
+make build-project
+make recreate-agent    # when an agent already exists; save work first
+make up                # ensure Squid/filtered web egress is started
+make doctor
+make opencode-mcp     # if OpenCode is enabled; verify MCP registration
+make lsp-doctor       # deep LSP check when configured and source exists
+```
+
+See [generic MCP/Agent Tools](dependencies.md) and the
+[Serena module setup and migration guide](serena.md).
+Existing Serena host bind state can be reused when the project identity
+is unchanged; old Serena named volumes require manual migration.
+
+## Network security change (migration required)
+
+The former `isolated-dev` network was `internal: false`.
+It is now `internal: true` with configurable `AGENT_SUBNET`
+(default `auto`, which chooses an available /24 from the configured
+network allocation pool). An existing unrestricted network **must not**
+be silently reused. Run `make preflight` to
+identify it, then explicitly run
+`CONFIRM=YES make migrate-network` (after saving work).
+That stops project containers using Compose `down` **without `-v`**,
+preserving both default project-scoped Codex/Serena host bind directories
+and existing PostgreSQL, cache or legacy Codex/Serena named volumes.
+
+`make up` starts Squid separately dual-homed between internal and
+outbound networks; Codex itself has no direct Internet route.
+`make offline` removes Squid and leaves native intra-project DB access
+available. Set additional denied CIDRs in `BLOCK_CIDRS` for host
+public IPs, VPN and other sensitive networks.
+
+`make remote-start` requires filtered Internet and the managed Codex
+CLI. It must be rerun after agent container recreation; the daemon
+is detached **inside** that container, not a host daemon.
+See [docs/network-isolation.md](network-isolation.md) for
+remaining limitations and the Debian verification steps.

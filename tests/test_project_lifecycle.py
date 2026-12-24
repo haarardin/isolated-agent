@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -11,7 +12,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("lifecycle", ROOT / "scripts/project-lifecycle.py")
 life = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(life)
+with mock.patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+    SPEC.loader.exec_module(life)
 
 KEY = "4c9ea23249722423311dcc61"
 PROJECT = "agent-go-c-smoke"
@@ -93,6 +95,8 @@ class ProjectLifecycleTests(unittest.TestCase):
             "CODEX_NAMED_VOLUME": "unused",
         })
         self.env.start()
+        os.environ.pop("GIT_CREDENTIALS_DIR", None)
+        os.environ.pop("AGENT_GIT_CREDENTIALS", None)
         self.addCleanup(self.env.stop)
         self.cli = life.Lifecycle(PROJECT, KEY, Path(self.tmp.name), ["podman"])
 
@@ -138,6 +142,23 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.assertEqual(self.cli.file.read_bytes(), original)
         self.cli.start()
         self.assertFalse(self.cli.file.exists())
+
+    def test_stale_git_mount_prevents_partial_restart(self):
+        store = Path(self.tmp.name).resolve() / "tokens"
+        store.mkdir(mode=0o700)
+        agent = self.fake.items["a" * 64]
+        agent["Mounts"].append(dict(Destination="/root/.config/git", Source=str(store), Type="bind", RW=False))
+        self.cli.stop()
+        with self.assertRaisesRegex(RuntimeError, "disabled Git"):
+            self.cli.start()
+        os.environ["GIT_CREDENTIALS_DIR"] = str(store.parent / "other")
+        with self.assertRaisesRegex(RuntimeError, "incorrect read-only"):
+            self.cli.start()
+        self.assertTrue(self.cli.file.exists())
+        self.assertFalse(self.commands("start"))
+        os.environ["GIT_CREDENTIALS_DIR"] = str(store)
+        self.cli.start()
+        self.assertEqual(self.status("a"), "running")
 
     def test_start_without_saved_set_does_not_guess_containers(self):
         with self.assertRaisesRegex(RuntimeError, "no saved running-container"):

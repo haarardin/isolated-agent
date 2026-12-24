@@ -38,7 +38,8 @@ def select_agent(runtime: str, registry: Path = REGISTRY) -> list[str]:
 
 def enabled_runtime(runtime: str) -> bool:
     """Check declarative installation selection before invoking Compose."""
-    config = tomllib.loads((ROOT / "dependencies/dependencies.toml").read_text())
+    local = ROOT / "dependencies/local.toml"
+    config = tomllib.loads((local if local.exists() else ROOT / "dependencies/dependencies.toml").read_text())
     matches = [a["enabled"] for a in config.get("agents", [])
                if a.get("id") == runtime]
     return len(matches) == 1 and matches[0] is True
@@ -50,6 +51,11 @@ def main(argv: list[str] | None = None) -> int:
     runtime = os.environ.get("AGENT_RUNTIME", "codex")
     try:
         command = select_agent(runtime)
+        project = os.environ.get("PROJECT", ".")
+        if project != ".":
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)*", project):
+                raise ValueError("PROJECT must name a checkout under /workspace")
+            command = ["workspace-project", "run", project, *command]
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

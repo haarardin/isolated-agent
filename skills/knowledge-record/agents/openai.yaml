@@ -1,0 +1,5 @@
+interface:
+  display_name: "Project knowledge record"
+  short_description: "Run an explicit project knowledge record for one checkout"
+policy:
+  allow_implicit_invocation: false

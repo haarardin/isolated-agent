@@ -1,0 +1,5 @@
+interface:
+  display_name: "Refresh project knowledge"
+  short_description: "Review Git changes and update affected project notes"
+policy:
+  allow_implicit_invocation: false

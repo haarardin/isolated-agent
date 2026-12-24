@@ -1,5 +1,7 @@
 # Universal dependencies, coding agents and Agent Tools
 
+**Local installation.** `make setup` writes an ignored `dependencies/local.toml` which takes precedence over the complete default `dependencies/dependencies.toml` profile referenced below. Back it up alongside `.env`. `AGENT_DATA_DIR` relocates the runtime and knowledge bind directories under `volumes/` while retaining the workspace key. Git credentials, project files and Podman named volumes stay separate. See [setup and migration](../README.md#upgrade).
+
 The normal image chain is **Debian 13 Base → Dependencies → Project**.
 Only enabled `[[agents]]` are installed into the Dependencies image.
 By default Codex is enabled and OpenCode is disabled, preserving the old
@@ -10,14 +12,17 @@ The legacy Codex image target is available for manually reproducing earlier
 builds, but `make build` does **not** depend on it. Serena remains an optional
 `[[agent_tools]]` MCP dependency, separate from coding runtimes.
 
-All installation steps live in dependencies/dependencies.toml.
+The active TOML profile defines the Dependencies layer. For extra Debian
+packages in the final Project layer, set `PROJECT_APT_PACKAGES` in `.env`.
+See [package examples and rebuild commands](../README.md#packages).
 The host generator is Python 3.11+ standard library (tomllib); all
 installations happen as root during Podman image builds, never on the host.
 
 ## Files
 
 dependencies/
-  dependencies.toml    # Only file loaded by default
+  dependencies.toml    # Default profile
+  local.toml           # Optional full replacement
   scripts/             # Local shell installers, opt-in by TOML reference
   packages/            # Local .deb, .tar.gz, .tar.xz, .tar, .tgz, .zip
   files/               # Explicit supporting files for installer steps
