@@ -173,8 +173,11 @@ class Lifecycle:
                 fail("saved container service label changed: " + row["id"])
             if row["service"] == "agent":
                 try:
+                    packages = package_install_enabled()
                     readonly = (item.get("HostConfig") or {}).get("ReadonlyRootfs")
-                    if readonly is not None and readonly == package_install_enabled():
+                    if not isinstance(readonly, bool):
+                        raise ValueError("Cannot verify agent HostConfig.ReadonlyRootfs")
+                    if readonly == packages:
                         raise ValueError("Root filesystem mode changed; run make recreate-agent")
                     check_git_mount(item.get("Mounts", []))
                 except (ValueError, OSError) as exc:
