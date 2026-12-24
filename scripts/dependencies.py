@@ -462,17 +462,15 @@ def knowledge_directory():
 
 def validate_git_store(directory):
     """Inspect an existing store without creating files or reading any tokens."""
-    if (directory.is_symlink() or not directory.is_dir()
-            or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077):
-        err("Expected a private Git directory owned by the current user (chmod 700)")
+    if directory.is_symlink() or not directory.is_dir():
+        err("Expected a Git directory without symlinks")
     external = directory == external_git_directory()
     allowed = {"credentials"} if external else {"config", "credentials"}
     for path in directory.iterdir():
         if path.name not in allowed:
             err("Unexpected Git directory entry; keep only " + " and ".join(sorted(allowed)))
-        if (path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1
-                or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077):
-            err("Expected a private, regular Git " + path.name + " file (chmod 600), without links")
+        if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+            err("Expected regular Git " + path.name + " file without links")
     config = directory / "config"
     if not external and config.exists() and config.read_bytes() != GIT_CONFIG_FILE.read_bytes():
         err("Unexpected Git helper config in credential directory")
@@ -558,8 +556,6 @@ def prepare_tool_state(data):
     knowledge = knowledge_directory()
     if knowledge:
         knowledge.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if knowledge.stat().st_uid != os.getuid() or knowledge.stat().st_mode & 0o077:
-            err("Knowledge directory must be private and owned by the current user")
     directory = git_directory()
     if directory:
         prepare_git(directory)

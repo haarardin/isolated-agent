@@ -85,15 +85,23 @@ class HostWorkflow(unittest.TestCase):
         data = ws / "agent-data"
         data.mkdir(parents=True)
         data.chmod(0o755)
+        git = ws / "git"
+        git.mkdir()
+        git.chmod(0o755)
         answers = ["test-agent", str(ws), str(ws / "agent-data"), str(ws / "git"),
-                   "y", "n", "y", "y", "y", "y", "go python node git node", "", "y", "n"]
+                   "y", "n", "y", "y", "y", "y", "go python git gstreamer docs http network build cpp xml", "", "y", "n"]
         self.make("setup", answers="\n".join(answers) + "\n")
         self.make("deps-validate", "prepare-state", "deps-tool-state", "deps-generate")
         self.assertEqual(data.stat().st_mode & 0o777, 0o755)
         key = next((ws / "agent-data/codex").iterdir()).name
         for kind in ("knowledge", "serena"):
             self.assertTrue((ws / "agent-data" / kind / key).is_dir())
-        self.assertTrue((ws / "git/credentials").is_file())
+        self.assertEqual(git.stat().st_mode & 0o777, 0o755)
+        self.assertEqual((git / "credentials").stat().st_mode & 0o777, 0o600)
+        notes = data / "knowledge" / key
+        notes.chmod(0o755)
+        self.make("deps-validate", "deps-tool-state")
+        self.assertEqual(notes.stat().st_mode & 0o777, 0o755)
         overlay = (self.app / ".generated/compose.tools.yaml").read_text()
         self.assertIn("target: /root/.config/git\n        read_only: false", overlay)
         self.make("deps-validate", f"GIT_CREDENTIALS_DIR={ws}/agent-data", ok=False)

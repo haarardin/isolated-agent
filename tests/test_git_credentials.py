@@ -88,19 +88,16 @@ class GitCredentials(unittest.TestCase):
                 deps.generate({"agents": [{"id": "codex", "enabled": True}]}, self.root)
         self.assertFalse(self.external.exists())
         self.external.mkdir(mode=0o700)
-        for name in ("config", "credentials"):
-            path = self.external / name
-            path.touch(mode=0o600 if name == "config" else 0o644)
-            if name == "credentials":
-                path.chmod(0o644)
-            with self.assertRaises(ValueError):
-                deps.prepare_tool_state({})
-            path.unlink()
+        config = self.external / "config"
+        config.touch()
+        with self.assertRaises(ValueError):
+            deps.prepare_tool_state({})
+        config.unlink()
         (self.external / "credentials").symlink_to(self.root / "other")
         with self.assertRaises(ValueError):
             deps.prepare_tool_state({})
 
-    def test_validate_checks_existing_permissions_without_creating_store(self):
+    def test_validate_accepts_existing_modes_without_creating_or_modifying_store(self):
         os.environ["GIT_CREDENTIALS_DIR"] = str(self.external)
         def validate():
             return subprocess.run([sys.executable, "-B", "scripts/dependencies.py", "validate"],
@@ -112,8 +109,8 @@ class GitCredentials(unittest.TestCase):
         path.write_text("private-test-value")
         path.chmod(0o644)
         result = validate()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("chmod 600", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
         self.assertNotIn("private-test-value", result.stderr)
         path.chmod(0o600)
         self.assertEqual(validate().returncode, 0)
