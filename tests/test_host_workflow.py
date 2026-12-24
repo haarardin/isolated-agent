@@ -82,10 +82,14 @@ class HostWorkflow(unittest.TestCase):
     def test_setup_workspace_children(self):
         self.copy(self.app)
         ws = self.root / "inno"
+        data = ws / "agent-data"
+        data.mkdir(parents=True)
+        data.chmod(0o755)
         answers = ["test-agent", str(ws), str(ws / "agent-data"), str(ws / "git"),
                    "y", "n", "y", "y", "y", "y", "go python node git node", "", "y", "n"]
         self.make("setup", answers="\n".join(answers) + "\n")
         self.make("deps-validate", "prepare-state", "deps-tool-state", "deps-generate")
+        self.assertEqual(data.stat().st_mode & 0o777, 0o755)
         key = next((ws / "agent-data/codex").iterdir()).name
         for kind in ("knowledge", "serena"):
             self.assertTrue((ws / "agent-data" / kind / key).is_dir())

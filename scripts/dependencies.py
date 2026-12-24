@@ -369,9 +369,8 @@ def data_root():
     for other in (ROOT, external_git_directory()):
         if other and (path.is_relative_to(other) or other.is_relative_to(path)):
             err("AGENT_DATA_DIR must be separate from the checkout and Git credentials")
-    if path.exists() and (not path.is_dir() or path.stat().st_uid != os.getuid()
-                          or path.stat().st_mode & 0o077):
-        err("AGENT_DATA_DIR must be a private directory owned by you (chmod 700)")
+    if path.exists() and not path.is_dir():
+        err("AGENT_DATA_DIR must be a directory")
     return path
 
 
