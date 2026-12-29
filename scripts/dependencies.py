@@ -126,7 +126,15 @@ def validate_state_target(target, owner, seen):
     seen[target] = owner
 
 
+def package_install_enabled():
+    value = os.environ.get("AGENT_ALLOW_PACKAGE_INSTALL", "false")
+    if value not in ("true", "false"):
+        err("AGENT_ALLOW_PACKAGE_INSTALL must be true or false")
+    return value == "true"
+
+
 def parse(path=CONFIG):
+    package_install_enabled()
     data = tomllib.loads(path.read_text())
     if set(data) - {"base", "apt", "install", "agents", "agent_tools", "project"}:
         err("Unknown top-level sections")
@@ -646,8 +654,18 @@ def generate(data, folder=OUT):
                     and t["id"] != "codex"]
     git_dir = git_directory()
     knowledge = knowledge_directory()
-    if agent_enabled(data, "codex") or agent_states or git_dir or knowledge:
-        compose += ["  agent:", "    volumes:"]
+    volumes = agent_enabled(data, "codex") or agent_states or git_dir or knowledge
+    packages = package_install_enabled()
+    if volumes or packages:
+        compose.append("  agent:")
+    if packages:
+        # Keep cap_drop: ALL in the base. Allow apt's _apt user switch and
+        # dpkg ownership, permissions and file capabilities on unpack.
+        compose += ["    read_only: false", "    cap_add:",
+                    "      - CHOWN", "      - DAC_OVERRIDE", "      - FOWNER",
+                    "      - FSETID", "      - SETGID", "      - SETUID", "      - SETFCAP"]
+    if volumes:
+        compose.append("    volumes:")
         if agent_enabled(data, "codex"):
             compose += ["      - type: ${CODEX_STATE_MOUNT_TYPE:-bind}",
                         "        source: ${CODEX_STATE_MOUNT_SOURCE:-./volumes/codex}",

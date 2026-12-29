@@ -185,7 +185,9 @@ The host runtime is required to be **rootless Podman**.
 
 The final container itself runs as container root. In rootless Podman that identity is mapped into the host user's user namespace; it is not host root. This removes unnecessary UID/GID plumbing and lets the agent edit the bind-mounted workspace naturally.
 
-We still keep the outer controls:
+Set `AGENT_ALLOW_PACKAGE_INSTALL=true` in `.env` and run `make recreate-agent` to enable temporary apt installs. The generated Compose overlay makes only the agent root writable and adds CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETGID, SETUID and SETFCAP via cap_add on top of cap_drop: ALL. Package scripts can access mounted data and credentials. Only install trusted packages. Recreating the agent discards runtime installs. Set the flag to `false` and recreate to restore defaults. No rebuild is needed.
+
+Default outer controls:
 
 - rootless Podman;
 - read-only container root filesystem at runtime;
@@ -425,7 +427,7 @@ Available values in `.env`:
 | `CODEX_FEATURE_MEMORIES` | `true` | Enable Codex native memories in new builds; an existing `.env` may override |
 | `PROJECT_APT_PACKAGES` | empty | Extra Debian packages for this project layer |
 
-The outer rootless Podman container is the primary isolation boundary. The default intentionally uses `danger-full-access` **inside the container** so Codex does not try to create a nested Bubblewrap/user-namespace sandbox that rootless Podman commonly blocks. This does not grant host full access: Podman still enforces the filesystem mounts, read-only root filesystem, dropped capabilities, `no-new-privileges`, and network boundary.
+The outer rootless Podman container is the primary isolation boundary. The default intentionally uses `danger-full-access` **inside the container** so Codex does not try to create a nested Bubblewrap/user-namespace sandbox that rootless Podman commonly blocks. This does not grant host full access: Podman still enforces the filesystem mounts, configured root filesystem mode and capability limits, `no-new-privileges`, and network boundary.
 
 If you explicitly switch `CODEX_SANDBOX_MODE=workspace-write` on a host/container configuration that supports nested user namespaces, the generated config also adds `/root/.cache` as a Codex writable root. It explicitly keeps shell environment secret filtering enabled and defaults web search to cached mode to reduce unnecessary exposure to live untrusted web content.
 
@@ -494,9 +496,9 @@ The default environment:
 - does not mount host `$HOME`;
 - does not mount host `.ssh`;
 - does not expose Docker/Podman sockets;
-- drops all Linux capabilities;
+- drops all Linux capabilities by default;
 - enables `no-new-privileges`;
-- uses a read-only container root filesystem at runtime;
+- uses a read-only container root filesystem by default;
 - leaves project services as sibling Compose services.
 
 This is a strong development sandbox, not a formal VM-grade boundary against kernel exploits. For hostile/untrusted code, place the complete environment inside a VM as an additional layer.
@@ -588,7 +590,7 @@ This verifies the effective runtime environment inside the agent container:
 - every enabled coding runtime is installed, and disabled runtimes are absent;
 - `/workspace`, the build cache, and **enabled** runtime state directories
   (`CODEX_HOME` and/or the OpenCode XDG state) are writable;
-- the container root filesystem remains read-only.
+- the root filesystem mode matches `AGENT_ALLOW_PACKAGE_INSTALL` (default `false`).
 
 Scripted test commands intentionally use a non-login shell. A login shell (`bash -l`) can replace the image-provided `PATH` via `/etc/profile` and hide toolchain paths such as `/usr/local/go/bin`.
 
