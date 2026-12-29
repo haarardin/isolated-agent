@@ -9,7 +9,8 @@ needed.
 
 **What Remote Control does:** the Android app communicates with the
 official managed Codex app-server over the remote-control service. The
-container needs **filtered outbound HTTPS** through Squid, so use
+container needs outbound HTTPS. This guide assumes default Squid settings.
+Direct mode also supports Remote Control and permits LAN access. Use
 `make up`, **not** `make offline`. Manual-code pairing is an
 experimental CLI feature; the Android UI varies by app version. On the
 tested Android setup, the host was visible and a remote turn reached
@@ -195,7 +196,7 @@ make remote-status
 make remote-doctor
 ```
 
-`make recreate-agent` deliberately recreates **only agent**; Squid,
+`make recreate-agent` recreates the agent and reconciles Squid as needed.
 PostgreSQL/Redis services, networks and named volumes are not reset.
 `make up` alone may leave an existing container on the old image.
 The ordinary build installs enabled Codex in the **Dependencies** image,
@@ -287,7 +288,7 @@ systemd-in-container or public TCP listener is required.
 | Remote daemon reports stopped | Run `make remote-start`, then `make remote-status` |
 | `/root/Documents` read-only error on Android | Rebuild **project** image and `make recreate-agent` as in B; do **not** disable `read_only` |
 | CLI lacks `remote-control` | Confirm `[[agents]] id="codex"` is enabled, rebuild with `make build DEPS_NO_CACHE=true`, then `make recreate-agent` and verify `codex --version` inside the agent |
-| HTTPS/CONNECT fails in `make remote-doctor` | Verify `make network-check`, Squid ACL/DNS and egress; do not attach an outbound network directly to agent |
+| HTTPS/CONNECT fails in `make remote-doctor` | Verify `make network-check`, Squid ACL/DNS and egress; check the selected network mode |
 | Host visible on Android but remote turn fails | Check `make remote-doctor`; then inspect the writable workdir and try a **new** remote thread |
 | Android has no manual pairing UI | CLI pairing is experimental and not promised for every Android build; check the app version/available pairing flow |
 

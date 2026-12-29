@@ -93,7 +93,7 @@ for command in proxied:
     assert "curl " in command and """--noproxy '' -x "$proxy" """ in (command + " "), command
 direct=[line for line in checks.splitlines()
         if 'podman exec' in line and 'curl ' in line and "--noproxy '*'" in line]
-assert len(direct)==2, f"Direct routing probes must bypass the proxy: {direct!r}"
+assert len(direct)==3, f"Direct routing probes must bypass the proxy: {direct!r}"
 assert "CODEX_APPROVAL_POLICY ?= never" in mk
 assert "CODEX_SANDBOX_MODE ?= danger-full-access" in mk
 print("Security and Remote Control static policy: OK")

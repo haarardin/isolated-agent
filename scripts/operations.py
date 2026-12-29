@@ -59,9 +59,11 @@ def fingerprints():
                 digest.update(str(file.relative_to(ROOT)).encode())
                 digest.update(file.read_bytes())
     runtime = hashlib.sha256(generated["compose.tools.yaml"])
-    for name in ("compose.yaml", "compose.web.yaml", "config/squid.conf"):
+    for name in ("compose.yaml", "compose.web.yaml", "compose.direct.yaml", "config/squid.conf",
+                 "config/blocked-cidrs.txt", "scripts/squid_policy.py"):
         runtime.update((ROOT / name).read_bytes())
-    for key in ("AGENT_NETWORK_NAME", "AGENT_SUBNET", "BLOCK_CIDRS", "SQUID_IMAGE", "PROJECT_IMAGE",
+    for key in ("AGENT_NETWORK_MODE", "SQUID_ALLOW", "SQUID_BLOCK",
+                "AGENT_NETWORK_NAME", "AGENT_SUBNET", "BLOCK_CIDRS", "SQUID_IMAGE", "PROJECT_IMAGE",
                 "CODEX_STATE_MOUNT_SOURCE", "CODEX_NAMED_VOLUME"):
         runtime.update((key + "=" + ENV.get(key, "") + "\0").encode())
     return dict(base=base, project=digest.hexdigest(), runtime=runtime.hexdigest())
@@ -121,7 +123,6 @@ def doctor():
     check("Rootless Podman", probe("podman", "info", "--format", "{{.Host.Security.Rootless}}") == "true")
     check("Compose", probe("bash", "scripts/compose.sh", "version") is not None)
     agent = probe("bash", "scripts/service-id.sh", "agent")
-    squid = probe("bash", "scripts/service-id.sh", "squid")
     if not agent:
         raise ValueError("No matching agent. Run make up first.")
     status = probe("podman", "inspect", "--format", "{{.State.Status}}", agent)
@@ -131,8 +132,9 @@ def doctor():
         raise ValueError(f"Agent {agent} is {status or 'unavailable'} ({details or 'no state details'}). "
                          f"Inspect startup logs with: podman logs --tail 80 {agent}")
     network = probe("bash", "scripts/network-check.sh")
-    check("Network isolation", network is not None)
-    print("  Web access:", "offline" if not squid else "verified" if network is not None else "unverified")
+    check("Network configuration", network is not None)
+    print("  Network mode:", "unverified" if network is None else
+          "offline" if "Offline checks passed" in network else ENV.get("AGENT_NETWORK_MODE", "squid"))
     print("AGENTS / MCP", flush=True)
     check("Runtime and LSP bindings", run("bash", "scripts/doctor.sh", required=False).returncode == 0)
     data = deps.parse()
@@ -187,8 +189,13 @@ def upgrade():
 def deploy():
     agent = probe("bash", "scripts/service-id.sh", "agent")
     squid = probe("bash", "scripts/service-id.sh", "squid")
+    required = (agent, squid)
+    if ENV.get("AGENT_NETWORK_MODE") == "direct" and agent:
+        if probe("bash", "scripts/check-direct.sh", agent) is None:
+            raise ValueError("Direct mode is not active. Run make up first.")
+        required = (agent,)
     if not all(cid and probe("podman", "inspect", "--format", "{{.State.Running}}", cid) == "true"
-               for cid in (agent, squid)):
+               for cid in required):
         raise ValueError("Upgrade requires a running online stack. Offline and stopped stacks are left unchanged.")
     remote = bool(probe("bash", "scripts/remote-control.sh", "status"))
     run("make", "deps-validate")

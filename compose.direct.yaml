@@ -1,0 +1,20 @@
+# Keep project DNS and peers. Clear inherited proxy settings, including Podman's.
+services:
+  agent:
+    networks:
+      - outbound
+    environment:
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      http_proxy: ""
+      https_proxy: ""
+      NO_PROXY: ""
+      no_proxy: ""
+      ALL_PROXY: ""
+      all_proxy: ""
+      FTP_PROXY: ""
+      ftp_proxy: ""
+networks:
+  outbound:
+    name: ${COMPOSE_PROJECT_NAME:-isolated-agent-demo}_outbound
+    internal: false

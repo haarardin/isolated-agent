@@ -57,6 +57,7 @@ class MigrationGuardTests(unittest.TestCase):
             shutil.copy2(ROOT/path, root/path)
         (root/"scripts/operations.py").write_text("assert __import__('sys').argv[1] == 'deployed'")
         (root/"scripts/check-agent-state.sh").write_text("#!/bin/sh\nexit 0\n")
+        (root/"scripts/reconcile-egress.sh").write_text("exit 0")
         (root/"inspect.json").write_text(json.dumps([agent] if agent else []))
         podman = root/"bin/podman"
         podman.write_text("""#!/usr/bin/env python3

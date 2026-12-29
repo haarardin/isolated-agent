@@ -63,6 +63,15 @@ export CODEX_STATE_MOUNT_TYPE CODEX_STATE_MOUNT_SOURCE CODEX_NAMED_VOLUME
 AGENT_SUBNET ?= auto
 # Independent from COMPOSE_PROJECT_NAME; same value intentionally shares a network.
 AGENT_NETWORK_NAME ?= $(COMPOSE_PROJECT_NAME)_isolated-dev
+AGENT_NETWORK_MODE ?= squid
+export AGENT_NETWORK_MODE SQUID_BLOCK SQUID_ALLOW
+ifeq ($(AGENT_NETWORK_MODE),direct)
+EGRESS_FILE := compose.direct.yaml
+else ifeq ($(AGENT_NETWORK_MODE),squid)
+EGRESS_FILE := compose.web.yaml
+else
+$(error AGENT_NETWORK_MODE must be squid or direct)
+endif
 BLOCK_CIDRS ?=
 SQUID_IMAGE ?= docker.io/ubuntu/squid:6.6-24.04_edge
 export COMPOSE_PROJECT_NAME AGENT_NETWORK_NAME AGENT_SUBNET BLOCK_CIDRS SQUID_IMAGE
@@ -70,8 +79,8 @@ PODMAN ?= podman
 # Opt-in: force a fresh Dependencies image install (e.g. latest OpenCode).
 DEPS_NO_CACHE ?= false
 COMPOSE ?= bash scripts/compose.sh
-COMPOSE_WEB ?= $(COMPOSE) -f compose.yaml -f compose.web.yaml -f .generated/compose.tools.yaml
-COMPOSE_EXAMPLE ?= $(COMPOSE) -f compose.yaml -f compose.web.yaml -f compose.example-services.yaml -f .generated/compose.tools.yaml
+COMPOSE_WEB ?= $(COMPOSE) -f compose.yaml -f $(EGRESS_FILE) -f .generated/compose.tools.yaml
+COMPOSE_EXAMPLE ?= $(COMPOSE) -f compose.yaml -f $(EGRESS_FILE) -f compose.example-services.yaml -f .generated/compose.tools.yaml
 COMPOSE_OFFLINE ?= $(COMPOSE) -f compose.yaml -f .generated/compose.tools.yaml
 COMPOSE_TOOLS ?= $(COMPOSE_WEB)
 COMPOSE_OFFLINE_EXAMPLE ?= $(COMPOSE) -f compose.yaml -f compose.example-services.yaml -f .generated/compose.tools.yaml
@@ -115,7 +124,7 @@ help:
 	  'make ensure-images  Reuse Base and Project images; build only missing' \
 	  'make test-image-reuse-static Validate image reuse logic without Podman' \
 	  'make test-project-context-static Validate /workspace project context rules' \
-	  'make up             Start agent with filtered Squid egress' \
+	  'make up             Start agent with configured egress' \
 	  'make start          Restart only previously running project containers, without recreating' \
 	  'make stop           Stop all running containers in this Compose project, preserving them' \
 	  'make offline        Start agent without Internet' \
@@ -374,23 +383,25 @@ stop:
 
 up: prepare-web
 	@bash scripts/check-agent-state.sh
+	@bash scripts/reconcile-egress.sh
 	$(COMPOSE_WEB) up -d
 	@python3 -B scripts/operations.py deployed
 
 up-example: prepare-web
 	@bash scripts/check-agent-state.sh
+	@bash scripts/reconcile-egress.sh
 	$(COMPOSE_EXAMPLE) up -d
 	@python3 -B scripts/operations.py deployed
 
 offline: network-ensure prepare-state deps-generate deps-tool-state deps-reconcile
 	@bash scripts/check-agent-state.sh
-	@bash scripts/remove-service.sh squid
+	@bash scripts/reconcile-egress.sh offline
 	@$(MAKE) deps-tools-up COMPOSE_TOOLS="$(COMPOSE_OFFLINE)"
 	$(COMPOSE_OFFLINE) up -d agent
 
 offline-example: network-ensure prepare-state deps-generate deps-tool-state deps-reconcile
 	@bash scripts/check-agent-state.sh
-	@bash scripts/remove-service.sh squid
+	@bash scripts/reconcile-egress.sh offline
 	$(COMPOSE_OFFLINE_EXAMPLE) up -d
 
 down: deps-generate
@@ -412,9 +423,10 @@ remove-agent:
 	@bash scripts/remove-service.sh agent
 
 recreate-agent: prepare-web
+	@bash scripts/reconcile-egress.sh
 	@$(MAKE) deps-tools-up
 	@bash scripts/remove-service.sh agent
-	$(COMPOSE_EXAMPLE) up -d agent
+	$(COMPOSE_EXAMPLE) up -d agent $(if $(filter squid,$(AGENT_NETWORK_MODE)),squid)
 	@python3 -B scripts/operations.py deployed
 
 clean:

@@ -760,13 +760,15 @@ That stops project containers using Compose `down` **without `-v`**,
 preserving both default project-scoped Codex/Serena host bind directories
 and existing PostgreSQL, cache or legacy Codex/Serena named volumes.
 
-`make up` starts Squid separately dual-homed between internal and
+With `AGENT_NETWORK_MODE=direct`, the agent has unrestricted outbound access,
+including host and LAN routes. By default `make up` starts Squid separately dual-homed between internal and
 outbound networks; Codex itself has no direct Internet route.
 `make offline` removes Squid and leaves native intra-project DB access
 available. Set additional denied CIDRs in `BLOCK_CIDRS` for host
-public IPs, VPN and other sensitive networks.
+public IPs, VPN and other sensitive networks. To replace the defaults, use
+`SQUID_BLOCK` or `SQUID_ALLOW` alone. See [network modes](network-isolation.md).
 
-`make remote-start` requires filtered Internet and the managed Codex
+`make remote-start` requires online access and the managed Codex
 CLI. It must be rerun after agent container recreation; the daemon
 is detached **inside** that container, not a host daemon.
 See [docs/network-isolation.md](network-isolation.md) for

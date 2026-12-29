@@ -50,10 +50,10 @@ terminal. Do not redirect that output to persistent logs or CI.
 by mode 0600 and excluded from Git. `remote-logs` intentionally does not
 tail Codex's real logs, which may include code, file paths and tokens.
 
-Network: see [network-isolation.md](network-isolation.md). The only
-outbound gateway is trusted Squid with dst ACLs; CIDR blocking via
+Network: see [network-isolation.md](network-isolation.md). Direct mode allows host, LAN and VPN access.
+The default mode uses Squid with destination ACLs; CIDR blocking via
 an application-level proxy is not a formal firewall proof.
-Validate host/VPN/IPv6/DNS and user-defined BLOCK_CIDRS on Debian.
+Validate host/VPN/IPv6/DNS and custom SQUID_BLOCK or SQUID_ALLOW on Debian.
 
 Remote session state and ordinary ChatGPT chat history are not
 necessarily synchronized. Mobile pairing availability is version-
