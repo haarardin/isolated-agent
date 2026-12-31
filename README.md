@@ -2,7 +2,7 @@
 
 Серверная среда для Codex и OpenCode в rootless Podman. Можно подключиться с телефона через Codex Remote Control или открыть терминал. Код остаётся в каталоге на сервере.
 
-[Установка](#quick-start) · [Пакеты Debian](#packages) · [Git](#git) · [Телефон](#android) · [Работа с проектами](#projects) · [Документация](#knowledge) · [Журнал](#journal) · [Обновление](#upgrade) · [Диагностика](#diagnostics)
+[Установка](#quick-start) · [Инструменты](TOOLS.md) · [Пакеты Debian](#packages) · [Git](#git) · [Телефон](#android) · [Работа с проектами](#projects) · [Документация](#knowledge) · [Журнал](#journal) · [Обновление](#upgrade) · [Диагностика](#diagnostics)
 
 Инструкция ниже рассчитана на Debian 13, Codex, Go и Serena MCP. В примерах один агент работает с двумя репозиториями, `api` и `web`. Если агент уже установлен, начните с [обновления](#upgrade).
 
@@ -583,6 +583,7 @@ make remote-doctor
 
 ## Справочники
 
+- [Каталог инструментов](TOOLS.md) — Serena, RTK, Context Mode, Graphify, плагины и навыки
 - [Архитектура, образы, жизненный цикл и восстановление](docs/runtime-reference.md)
 - [Безопасность](docs/security.md) и [сетевая изоляция](docs/network-isolation.md)
 - [Настройка Codex](docs/codex-config.md) и [Remote Control](docs/remote-control.md)
