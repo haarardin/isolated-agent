@@ -144,6 +144,8 @@ See [OpenCode runtime setup](opencode.md) and its
 
 ## Generic Agent Tools
 
+See the [tool catalog](../TOOLS.md) for CLI, MCP and skill options and how to check the active profile.
+
 Agent Tools are separate repeated [[agent_tools]] tables with id, enabled,
 kind ("cli" helper or "mcp"), placement ("embedded", "sidecar", "external"),
 optional repeated [[agent_tools.install]], and integration/runtime.
